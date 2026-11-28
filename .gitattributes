@@ -1,0 +1,5 @@
+# A unified diff includes a leading space even on empty context lines.
+runtime/*.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+tests/nes/fixtures/switch-shells/*.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
+# This upstream license is packaged verbatim in the Web and TV distributions.
+runtime/Menu-Font-LICENSE.txt -text whitespace=-blank-at-eol
