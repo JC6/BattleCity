@@ -260,6 +260,7 @@ jobs:
       matrix:
         include:
           - { target: tv, platform: android, abi: arm64-v8a }
+          - { target: tv-armeabi-v7a, platform: android, abi: armeabi-v7a }
           - { target: tv-emulator, platform: android, abi: x86 }
     env:
       PACKAGE_PLATFORM: ${{ matrix.platform }}
@@ -336,13 +337,16 @@ jobs:
           mkdir -p deliverable
           apk="deliverable/$PACKAGE_TARGET.apk"
           outputs=runtime/android/build
-          if [[ "$BATTLECITY_ANDROID_ABI" == x86 ]]; then outputs="$outputs/x86"; fi
+          if [[ "$BATTLECITY_ANDROID_ABI" != arm64-v8a ]]; then outputs="$outputs/$BATTLECITY_ANDROID_ABI"; fi
           cp "$outputs/outputs/apk/debug/BattleCityRuntime-debug.apk" "$apk"
-          candidate="deliverable/$PACKAGE_TARGET-candidate.apk"
-          cp "$outputs/outputs/apk/candidate/BattleCityRuntime-candidate.apk" "$candidate"
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$candidate"
-          python3 tests/nes/package.py "$candidate" "build/shared/$CARTRIDGE.nes" --abi "$BATTLECITY_ANDROID_ABI"
+          if [[ "$BATTLECITY_ANDROID_ABI" != armeabi-v7a ]]; then
+            candidate="deliverable/$PACKAGE_TARGET-candidate.apk"
+            cp "$outputs/outputs/apk/candidate/BattleCityRuntime-candidate.apk" "$candidate"
+            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$candidate"
+            python3 tests/nes/package.py "$candidate" "build/shared/$CARTRIDGE.nes" --abi "$BATTLECITY_ANDROID_ABI"
+          fi
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$apk" | grep -Fx "sdkVersion:'34'"
           python3 tests/nes/package.py "$apk" "build/shared/$CARTRIDGE.nes" --abi "$BATTLECITY_ANDROID_ABI"
       - uses: actions/upload-artifact@v4
         with:
@@ -351,13 +355,13 @@ jobs:
           if-no-files-found: error
 
       - name: Enable emulator acceleration
-        if: matrix.abi == 'x86' && inputs.cartridge == 'game'
+        if: matrix.abi != 'arm64-v8a' && inputs.cartridge == 'game'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Prepare the PNG screenshot decoder
-        if: matrix.abi == 'x86' && inputs.cartridge == 'game'
+        if: matrix.abi != 'arm64-v8a' && inputs.cartridge == 'game'
         timeout-minutes: 12
         run: |
           if command -v ffmpeg >/dev/null; then exit 0; fi
@@ -375,6 +379,20 @@ jobs:
             -f rawvideo -pix_fmt rgb24 pipe:1 < "$GITHUB_WORKSPACE/runtime/android/src/main/res/drawable-xhdpi/game_icon.png" > sample.rgb
           test "$(wc -c < sample.rgb)" -eq 172800
           echo "$PWD" >> "$GITHUB_PATH"
+      - name: Exercise the ARMv7 APK on Android TV 14 with ARM translation
+        if: matrix.abi == 'armeabi-v7a' && inputs.cartridge == 'game'
+        timeout-minutes: 45
+        env:
+          BATTLECITY_DEVICE_TIMEOUT: '180'
+        run: |
+          bash tests/nes/television-avd.sh deliverable/tv-armeabi-v7a.apk build/shared/game.lbl build/tv-arm32-result --suite controls
+          jq -e '.abi == "armeabi-v7a"' build/tv-arm32-result/installed-package.json
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.abi == 'armeabi-v7a' && inputs.cartridge == 'game'
+        with:
+          name: tv-arm32-results
+          path: build/tv-arm32-result/
+          if-no-files-found: warn
       - uses: actions/download-artifact@v4
         if: matrix.abi == 'x86' && inputs.previous_tv_run != ''
         with:

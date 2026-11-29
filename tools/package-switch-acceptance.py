@@ -49,6 +49,12 @@ def certificate(signer,apk):
     return match[1]
 
 
+def apk_payload(path):
+    with ZipFile(path) as package:
+        return {name: hashlib.sha256(package.read(name)).digest() for name in package.namelist()
+                if not name.endswith('/') and not name.startswith('META-INF/')}
+
+
 def package(run,previous,out,identity,arm_dir=None,signer=None,reference_arm=None,*,retained_menu=False):
     out.mkdir(parents=True,exist_ok=True)
     tv=run/'tv-device-results'
@@ -64,6 +70,14 @@ def package(run,previous,out,identity,arm_dir=None,signer=None,reference_arm=Non
     files={'game.nes':cartridge,'game.lbl':run/'cartridge/game.lbl',
            'BattleCity-Web.zip':run/'game-web/BattleCity-Web.zip'}
     verify(files['BattleCity-Web.zip'],cartridge)
+    def add_apk(source, name, abi):
+        if abi != 'x86' and arm_dir:
+            signed = arm_dir / source.name
+            assert certificate(signer, signed) == expected_certificate and apk_payload(signed) == apk_payload(source)
+            source = signed
+        verify(source, cartridge, abi)
+        files[name] = source
+
     for candidate in (False,True):
         tag='-candidate' if candidate else ''
         label='' if promoted==candidate else '-Baseline' if promoted else '-Candidate'
@@ -71,16 +85,14 @@ def package(run,previous,out,identity,arm_dir=None,signer=None,reference_arm=Non
                                       ('arm64-v8a','game-tv','tv','BattleCity-TV')]:
             source=run/folder/(base+tag+'.apk')
             if abi=='x86':assert sha(source)==tested['deliverable/'+source.name]
-            if abi=='arm64-v8a' and arm_dir:
-                signed=arm_dir/source.name
-                # Re-signing may change ZIP layout. Check every payload entry.
-                def payload(path):
-                    with ZipFile(path) as z:return {f:hashlib.sha256(z.read(f)).digest() for f in z.namelist()
-                                                    if not f.endswith('/') and not f.startswith('META-INF/')}
-                assert certificate(signer,signed)==expected_certificate and payload(signed)==payload(source)
-                source=signed
-            verify(source,cartridge,abi)
-            files[dest+label+'.apk']=source
+            add_apk(source, dest+label+'.apk', abi)
+    arm32 = run / 'game-tv-armeabi-v7a'
+    if arm32.is_dir():  # Older archived runs predate this ABI.
+        source = arm32 / 'tv-armeabi-v7a.apk'
+        evidence = run / 'tv-arm32-results'
+        assert json.loads((evidence / 'result.json').read_text())['result'] == 'passed'
+        assert json.loads((evidence / 'installed-package.json').read_text()) == {'abi': 'armeabi-v7a', 'sha256': sha(source)}
+        add_apk(source, 'BattleCity-TV-armeabi-v7a.apk', 'armeabi-v7a')
     stages=[r for n in range(5) for r in rows(run/f'stage-replay-{n}/stages.csv')]
     assert {int(r['stage']) for r in stages}==set(range(1,36)) and len(stages)==35
     loop=rows(run/'campaign-loop/loop.csv')
@@ -174,7 +186,7 @@ def package(run,previous,out,identity,arm_dir=None,signer=None,reference_arm=Non
                 for f in sorted(folder.rglob('*.png')):
                     if f.name.startswith(('system-menu','screen-settings')):
                         add_evidence(z,'focus-trial/'+str(f.relative_to(trial)),source=f)
-        for folder in [tv,run/'web-clock-and-endings',run/'campaign-loop',*sorted(run.glob('stage-replay-*')),*sorted(run.glob('upgrade-*'))]:
+        for folder in [tv,run/'tv-arm32-results',run/'web-clock-and-endings',run/'campaign-loop',*sorted(run.glob('stage-replay-*')),*sorted(run.glob('upgrade-*'))]:
             for f in sorted(folder.rglob('*')):
                 if f.is_file() and f.name not in ('artifact.json','emulator.log','logcat.txt','device.log'):
                     add_evidence(z,f.relative_to(run),source=f)

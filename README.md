@@ -8,7 +8,12 @@ Web 与 Android TV 共用一张由 cc65 编译的 NES 卡带，运行在同一�
 | --- | --- | --- |
 | Web | `bash tools/build-mame-runtime.sh web` | `build/mame-runtime/web/battlecity-web.zip` |
 | Android TV（ARM64、Android 14 及以上） | `bash tools/build-mame-runtime.sh android` | `runtime/android/build/outputs/apk/debug/BattleCityRuntime-debug.apk` |
+| Android TV（ARM 32 位、Android 14 及以上） | `BATTLECITY_ANDROID_ABI=armeabi-v7a bash tools/build-mame-runtime.sh android` | `runtime/android/build/armeabi-v7a/outputs/apk/debug/BattleCityRuntime-debug.apk` |
 | NES 卡带 | `python3 runtime/cartridge/build.py build/battlecity/game.nes` | `build/battlecity/game.nes` |
+
+Android TV 按系统支持的 ABI 选择本地安装包。[32 位 ARM（armeabi-v7a）](build/battlecity/BattleCity-TV-armeabi-v7a.apk) · [64 位 ARM（arm64-v8a）](build/battlecity/BattleCity-TV.apk)
+
+32 位包已在启用 ARM 翻译的 Android 14 TV 模拟器上全新安装。系统选用了 `armeabi-v7a`，已安装 APK 的 SHA-256 与交付文件一致。双手柄独立移动、开火和连续回退均通过，游戏进程重启后成功恢复双人存档。[签名和原生库](build/stage-validation/arm32-acceptance/apk.json) · [设备安装记录](build/stage-validation/arm32-acceptance/installed-package.json) · [手柄与存档验收](build/stage-validation/arm32-acceptance/result.json)
 
 Web 解压后通过 HTTP 打开，按 Enter 启动。标题滚动时可按 Enter 跳过，坦克游标出现后按 Enter 选择单人。在选关画面按 J 或 K 切换关卡，Enter 开战，WASD 移动，J 或 K 开火。按右 Shift 可在标题画面切换双人或地图编辑。击毁本关最后一辆敌车后自动计分并进入下一关。工具链、存档、回退和完整双人键位见[运行说明](runtime/README.md)。
 

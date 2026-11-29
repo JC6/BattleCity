@@ -73,7 +73,9 @@ fi
 flags=(TARGET=mame SUBTARGET=battlecity SOURCES=src/mame/nintendo/nes.cpp OSD=sdl3 -j"${BUILD_JOBS:-2}")
 if [[ "$platform" == android ]]; then
     abi=${BATTLECITY_ANDROID_ABI:-arm64-v8a}
+    gradle_tasks=(assembleDebug assembleCandidate)
     case "$abi" in
+        armeabi-v7a) target=android-arm; triple=arm-linux-androideabi; gradle_tasks=(assembleDebug) ;;
         arm64-v8a) target=android-arm64; triple=aarch64-linux-android ;;
         x86) target=android-x86; triple=i686-linux-android; flags+=(NOASM=1) ;;
         *) echo "Unsupported Android ABI: $abi" >&2; exit 2 ;;
@@ -91,7 +93,7 @@ if [[ "$platform" == android ]]; then
     cp "$SDL_INSTALL_ROOT/lib/libSDL3.so" "$libs/"
     cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$triple/libc++_shared.so" "$libs/"
     "${GRADLE_BIN:-gradle}" -p "$repo/runtime/android" --project-cache-dir "$repo/runtime/android/.gradle/$abi" \
-        -PruntimeAbi="$abi" -PmameTree="$tree" -Pcartridge="$rom" assembleDebug assembleCandidate
+        -PruntimeAbi="$abi" -PmameTree="$tree" -Pcartridge="$rom" "${gradle_tasks[@]}"
 else
     # The upstream generated link project resolves absolute asset paths.
     embuilder build sdl3 sdl3_ttf

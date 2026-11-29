@@ -1,6 +1,7 @@
 """Run the installed SDL/MAME TV app with two Android kernel gamepads (dedicated test device)."""
 import argparse
 import gzip
+import hashlib
 import math
 import shlex
 import json
@@ -213,7 +214,6 @@ def capture_moving_square(results, name, floor=False):
     from tv_swap_report import marker_observation
     observation=marker_observation(images,width,height)
     if floor:
-        import hashlib
         observation['rgbSha256']=[hashlib.sha256(rgb).hexdigest() for rgb in images]
         # Require a large visible area in precisely the requested background colour.
         observation['solidPixels']=sum(images[0][i:i+3]==bytes((0,64,128)) for i in range(0,len(images[0]),3))
@@ -768,9 +768,24 @@ def record_render(results, labels, directory, write_private, scenes_only=False, 
         else: private('rm','-f',display)
 
 
+def verify_install(apk, results):
+    details = adb('shell', 'dumpsys', 'package', PACKAGE).decode()
+    primary = re.search(r'^\s*primaryCpuAbi=(\S+)', details, re.M)
+    if not primary:
+        raise ValueError('Android did not report the installed primaryCpuAbi')
+    paths = adb('shell', 'pm', 'path', PACKAGE).decode().splitlines()
+    base, = [path.removeprefix('package:') for path in paths if path.endswith('/base.apk')]
+    digest = adb('shell', 'sha256sum', base).decode().split()[0]
+    with apk.open('rb') as stream:
+        assert digest == hashlib.file_digest(stream, 'sha256').hexdigest(), 'installed APK differs from test input'
+    (results / 'installed-package.json').write_text(json.dumps({'abi': primary[1], 'sha256': digest}, indent=2))
+
+
 def run(apk, labels, results, suite, previous=None, formal=False):
     results.mkdir(parents=True,exist_ok=True)
     adb('install','-r',str(previous or apk))
+    if suite == 'controls' and not previous:
+        verify_install(apk, results)
     directory = private('pwd').decode().strip()+'/files'
     private('mkdir','-p','files')
     with ZipFile(apk) as package:
@@ -945,17 +960,20 @@ def run(apk, labels, results, suite, previous=None, formal=False):
             one.tap(START)
             check(lambda s:s['mode']==1 and s['players']==1,'solo battlefield')
             settled=check(lambda s:s['y1']==192,'solo spawn')
-            check(lambda s:s['frame']>=settled['frame']+150,'rewind history')
+            sampled_at=time.monotonic()
+            history=check(lambda s:s['frame']>=settled['frame']+150,'rewind history')
+            game_seconds=(history['emu_us']-settled['emu_us'])/1_000_000
+            pulse_ms=max(90,round(150*(time.monotonic()-sampled_at)/game_seconds))
             one.direction(-1)
             advanced=check(lambda s:s['y1']<=152,'travel before rewind')
             one.direction(0)
-            # Schedule both shoulder taps on the device. Host-side screenshots
-            # or adb polling between them can span a whole checkpoint interval.
+            # Queue both taps on the device, allowing about 150 ms of game time
+            # for each edge even when ARM translation slows input sampling.
             for _ in range(2):
                 one.event(1,REWIND,1)
-                one.send({'command':'delay','duration':90})
+                one.send({'command':'delay','duration':pulse_ms})
                 one.event(1,REWIND,0)
-                one.send({'command':'delay','duration':90})
+                one.send({'command':'delay','duration':pulse_ms})
             check(lambda s:s['y1']>advanced['y1'] and not s['menu'],'direct shoulder rewind')
             def restored_twice():
                 trace=private('cat','files/rewind.csv',check=False).decode()
@@ -1010,9 +1028,9 @@ def run(apk, labels, results, suite, previous=None, formal=False):
             capture('protected-slot', (22,37,44,58))
             adb('shell','am','force-stop',PACKAGE)
             if previous:
-                import hashlib
                 before = private('cat',slot)
                 adb('install','-r',str(apk))
+                verify_install(apk, results)
                 assert before==private('cat',slot) and preview==private('cat',slot+'.png')
                 assert private('ls',slot+'.lock').strip()==(slot+'.lock').encode()
             launch()

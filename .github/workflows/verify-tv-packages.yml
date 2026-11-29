@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tested:
-        description: Run that built the four television APKs
+        description: Run that built the television APKs
         type: string
         required: true
 
@@ -46,9 +46,12 @@ jobs:
           with Path('verification/apk-signatures.csv').open('w', newline='') as output:
               csvout = csv.writer(output)
               csvout.writerow(['artifact', 'apk', 'sha256', 'certificate_sha256'])
-              for folder, base in [('game-tv', 'tv'), ('game-tv-emulator', 'tv-emulator')]:
+              builds = [('game-tv', 'tv', ['', '-candidate']), ('game-tv-emulator', 'tv-emulator', ['', '-candidate'])]
+              if (root / 'game-tv-armeabi-v7a').is_dir():
+                  builds.append(('game-tv-armeabi-v7a', 'tv-armeabi-v7a', ['']))
+              for folder, base, variants in builds:
                   certs = set()
-                  for suffix in ['', '-candidate']:
+                  for suffix in variants:
                       apk = root / folder / (base + suffix + '.apk')
                       result = subprocess.check_output([signer, 'verify', '--print-certs', apk], text=True)
                       certificate, = re.findall(r'^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})$', result, re.M)
