@@ -128,11 +128,15 @@ public class ControllerProfileTest {
         assertEquals(.4f,JOYCON_LEFT.stick(List.of(new Axis(X,-1,1,.4f),axis(Y))).deadZone(),0);
         assertEquals(.25f,JOYCON_LEFT.stick(List.of(axis(X),axis(Y))).deadZone(),0);
     }
-    @Test public void keyboardOnlyJoyconsDoNotPromoteOrdinaryKeyboardsOrProNames(){
+    @Test public void identifiedNintendoDevicesAcceptKeyboardReportsWithoutClaimingRemotes(){
         assertTrue(JOYCON_LEFT.accepts(false,KEYBOARD,"Joy-Con (L)"));
         assertTrue(JOYCON_RIGHT.accepts(false,DPAD,"Joy-Con (R)"));
         assertTrue(SWITCH_PRO.accepts(false,GAMEPAD|JOYSTICK,"Pro Controller"));
-        assertFalse(SWITCH_PRO.accepts(false,KEYBOARD,"Pro Controller"));
+        assertTrue(SWITCH_PRO.accepts(false,KEYBOARD,"Pro Controller"));
+        assertEquals(STANDARD,detectPad(0,0,"Pro Controller",KEYBOARD));
+        assertEquals(SWITCH_PRO,detectPad(0,0,"Pro Controller",GAMEPAD));
+        assertEquals(STANDARD,detectPad(123,456,"Pro Controller",GAMEPAD));
+        assertEquals(Button.START,SWITCH_PRO.button(null,0x13b,BUTTON_1));
         assertFalse(STANDARD.accepts(false,KEYBOARD,"Keyboard"));
         assertFalse(STANDARD.accepts(false,DPAD,"Remote"));
         assertFalse(JOYCON_LEFT.accepts(true,GAMEPAD|JOYSTICK,"Joy-Con (L)"));

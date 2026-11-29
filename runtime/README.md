@@ -72,7 +72,19 @@ The diagnostic APK passed v2 signature verification, cartridge digest verificati
 
 ## Playable Android TV build
 
-Connect both gamepads before launching a two-player session. The official Android TV API 34 image exercised the installed x86 build with two independent kernel gamepads. It passed cold start, individual movement and firing, shoulder rewind, slot protection, loading a paused game after process restart, and second-player reconnection. After returning from Home, the same process retained the paused field and both player positions. Screenshots confirmed battlefield pixels in the restored game and in the first save slot. The job archived screen captures and a one-second, 48 kHz PCM recording. Physical TV controller latency and speaker output still require measurement. [Device run and artifacts](https://github.com/JC6/BattleCity/actions/runs/45310454441)
+The official Android TV API 34 image exercised the installed x86 build with two independent kernel gamepads. It passed cold start, individual movement and firing, shoulder rewind, slot protection, loading a paused game after process restart, and second-player reconnection. After returning from Home, the same process retained the paused field and both player positions. Screenshots confirmed battlefield pixels in the restored game and in the first save slot. The job archived screen captures and a one-second, 48 kHz PCM recording. Physical TV controller latency and speaker output still require measurement. [Device run and artifacts](https://github.com/JC6/BattleCity/actions/runs/45310454441)
+
+Both NES controller ports are available at startup. Gamepads can connect before or during play. The first controller used takes player 1, and the next takes player 2. A Switch Pro Controller controls one player. A left and right Joy-Con together control one player and keep their player number when one half reconnects. Use the printed + for Start, − for Select, L for the system menu, and R for rewind. In the system menu the printed A confirms and B goes back. In stage selection A advances and B goes back one stage.
+
+To trace a physical TV, enable the input log before launching the game. Press +, − and L once and capture the Android key, scan code, normalized button and SDL registration. Setting the tag back to WARN and relaunching ends tracing.
+
+```sh
+adb shell setprop log.tag.BattleCityPad DEBUG
+adb shell am force-stop org.jiangc.bc.runtime
+adb shell am start -n org.jiangc.bc.runtime/.GameActivity
+adb logcat -d -s ControllerInput:D BattleCityPad:D MAME:V
+adb shell setprop log.tag.BattleCityPad WARN
+```
 
 ## Measuring Android TV full frames
 

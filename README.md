@@ -13,7 +13,7 @@ Web 与 Android TV 共用一张由 cc65 编译的 NES 卡带，运行在同一�
 
 Android TV 按系统支持的 ABI 选择本地安装包。[32 位 ARM（armeabi-v7a）](build/battlecity/BattleCity-TV-armeabi-v7a.apk) · [64 位 ARM（arm64-v8a）](build/battlecity/BattleCity-TV.apk)
 
-32 位包已在启用 ARM 翻译的 Android 14 TV 模拟器上全新安装。系统选用了 `armeabi-v7a`，已安装 APK 的 SHA-256 与交付文件一致。双手柄独立移动、开火和连续回退均通过，游戏进程重启后成功恢复双人存档。[签名和原生库](build/stage-validation/arm32-acceptance/apk.json) · [设备安装记录](build/stage-validation/arm32-acceptance/installed-package.json) · [手柄与存档验收](build/stage-validation/arm32-acceptance/result.json)
+32 位手柄修复包已在启用 ARM 翻译的 Android 14 TV 模拟器上覆盖安装。测试通过 Android 内核模拟蓝牙 Pro 手柄和左右 Joy-Con，验证了单人、混合双人、开游戏后连接和单侧重连。旧版双人存档、缩略图和写保护在升级后均已核对，读档后仍可用普通手柄控制 2P。[安装包签名](build/stage-validation/nintendo-controls/apk.json) · [任天堂手柄验收](build/stage-validation/nintendo-controls/final/nintendo/result.json) · [存档升级记录](build/stage-validation/nintendo-controls/final/upgrade.json)
 
 Web 解压后通过 HTTP 打开，按 Enter 启动。标题滚动时可按 Enter 跳过，坦克游标出现后按 Enter 选择单人。在选关画面按 J 或 K 切换关卡，Enter 开战，WASD 移动，J 或 K 开火。按右 Shift 可在标题画面切换双人或地图编辑。击毁本关最后一辆敌车后自动计分并进入下一关。工具链、存档、回退和完整双人键位见[运行说明](runtime/README.md)。
 
@@ -81,6 +81,8 @@ GitHub Actions 为 Web、ARM64 电视和 x86 电视模拟器构建同一份卡�
 | 选择模式、开始或暂停 | 右 Shift 切换模式，Enter 确认 | Select 切换模式，Start 确认 |
 | 存档、读档和显示设置 | Esc | 左肩键 |
 | 直接回退 | R | 右肩键 |
+
+在 32 位电视修复版上，一只 Switch Pro 手柄或一对左右 Joy-Con 各控制一名玩家。第一个操作手柄的人控制 1P。标题画面按 **−** 切换单双人，按 **＋** 进入选关，再按一次 **＋** 开战。按 **L** 打开系统菜单，菜单里按手柄上标的 **A** 确认、**B** 返回。
 
 System Menu 提供四个横排存档槽。左右选择槽位，已用槽位显示日期和画面预览，覆盖时可取消。在槽位上按 Delete 或手柄西侧面键可切换写保护。Web 在同一浏览器和站点下保留存档，Android TV 存在应用私有目录。在 Settings 里打开 Screen Settings，可以选择 4:3、Zoom、Dot-by-Dot 和 Full Screen，也可切换抗锯齿与扫描线。
 

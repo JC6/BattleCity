@@ -25,7 +25,7 @@ public enum ControllerProfile {
         String n=name==null?"":name.trim().toLowerCase(Locale.ROOT);
         if(n.endsWith(" (imu)") || n.endsWith(" imu") || n.endsWith(" accelerometer") || n.endsWith(" gyroscope"))return false;
         return source(sources,GAMEPAD)||source(sources,JOYSTICK)||
-                (isJoycon()&&(source(sources,DPAD)||source(sources,KEYBOARD)));
+                (isNintendo()&&(source(sources,DPAD)||source(sources,KEYBOARD)));
     }
     private static boolean source(int sources,int expected){return (sources&expected)==expected;}
     public static ControllerProfile detect(int vendor,int product,String name){
@@ -41,6 +41,14 @@ public enum ControllerProfile {
             case "joy-con (r)","nintendo switch joy-con (r)","nintendo switch right joy-con"->JOYCON_RIGHT;
             default->STANDARD;
         };
+    }
+    /** Some Bluetooth stacks expose the name and gamepad capabilities but omit the USB identity. */
+    public static ControllerProfile detectPad(int vendor,int product,String name,int sources){
+        ControllerProfile profile=detect(vendor,product,name);
+        if(profile!=STANDARD || (vendor!=0 && vendor!=0x057e) || (product!=0 && product!=0x2009)
+                || !(source(sources,GAMEPAD)||source(sources,JOYSTICK)))return profile;
+        String n=name==null?"":name.trim().toLowerCase(Locale.ROOT);
+        return n.equals("pro controller")||n.equals("nintendo switch pro controller")?SWITCH_PRO:STANDARD;
     }
     public Stick stick(List<Axis> axes){
         int[][] pairs=!isJoycon()?new int[][]{{X,Y}}:this==JOYCON_RIGHT?
@@ -68,7 +76,8 @@ public enum ControllerProfile {
             }
             return standard;
         }
-        return keyCode==UNKNOWN?nativeButton(scanCode):null;
+        return keyCode==UNKNOWN || (this==SWITCH_PRO && keyCode>=BUTTON_1 && keyCode<=BUTTON_16)
+                ?nativeButton(scanCode):null;
     }
     private int number(int keyCode,int scanCode){
         if(!isJoycon())return 0;

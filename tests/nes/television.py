@@ -42,18 +42,19 @@ def wait(read, predicate, description, interval=.15):
 
 
 class Pad:
-    def __init__(self, number, events):
+    def __init__(self, number, events, *, name=None, vid=0x045e, pid=0x028e, bus='usb',
+                 keys=(304,305,307,308,310,311,314,315), axes=((0,32767),(1,32767),(16,1),(17,1))):
         self.number = number
         self.events = events
         self.proc = subprocess.Popen([ADB, 'shell', '-T', 'uinput', '-'], stdin=subprocess.PIPE)
-        name = f'Battle City Test Pad {number}'
-        self.send({'command': 'register', 'name': name, 'vid': 0x045e, 'pid': 0x028e,
-                   'bus': 'usb', 'port': f'usb/battlecity/{number}',
+        name = name or f'Battle City Test Pad {number}'
+        self.send({'command': 'register', 'name': name, 'vid': vid, 'pid': pid,
+                   'bus': bus, 'port': f'{bus}/battlecity/{number}',
                    'configuration': [{'type': 100, 'data': [1, 3]},
-                                     {'type': 101, 'data': [304,305,307,308,310,311,314,315]},
-                                     {'type': 103, 'data': [0,1,16,17]}],
+                                     {'type': 101, 'data': list(keys)},
+                                     {'type': 103, 'data': [code for code, _ in axes]}],
                    'abs_info': [{'code': n, 'info': {'minimum': -v, 'maximum': v}}
-                                for n,v in [(0,32767),(1,32767),(16,1),(17,1)]]})
+                                for n,v in axes]})
         wait(lambda: adb('shell','dumpsys','input').decode(errors='replace'),
              lambda s: name in s, name)
 
@@ -159,10 +160,10 @@ def presented(count):
 
 
 def wait_gamepad_change(pid, action):
-    # Android publishes the input device before SDL's next enumeration. A
-    # button edge sent during that interval cannot reach the reconnected pad.
-    pattern = re.compile(rb'Game Controller: [^\n]+\] ' + action + rb'\s*$', re.M)
-    wait(lambda: adb('logcat', '-d', '--pid', pid, '-s', 'MAME:V'),
+    # Wait until the player slot sees the device. On earlier APKs the same
+    # transition is reported by MAME's SDL joystick backend.
+    pattern = re.compile(rb'(?:Game Controller: [^\n]+\]|BattleCityPad\s*: Player 2) ' + action + rb'\s*$', re.M)
+    wait(lambda: adb('logcat', '-d', '--pid', pid, '-s', 'MAME:V', 'BattleCityPad:I'),
          lambda log: pattern.search(log), 'SDL gamepad ' + action.decode())
 
 
@@ -784,7 +785,7 @@ def verify_install(apk, results):
 def run(apk, labels, results, suite, previous=None, formal=False):
     results.mkdir(parents=True,exist_ok=True)
     adb('install','-r',str(previous or apk))
-    if suite == 'controls' and not previous:
+    if suite in ('controls', 'nintendo') and not previous:
         verify_install(apk, results)
     directory = private('pwd').decode().strip()+'/files'
     private('mkdir','-p','files')
@@ -843,6 +844,10 @@ def run(apk, labels, results, suite, previous=None, formal=False):
             check(lambda s:s['emu_us']>=9_000_000 and s['mode']==1,'clock entry into solo battle')
             measure_clock(results)
             if suite == 'timing': record_endings(labels, directory, results, write_private)
+            return
+        if suite == 'nintendo':
+            from nintendo import exercise
+            exercise(results)
             return
         with (results/'gamepads.jsonl').open('w') as events:
             for n in (1,2):
@@ -1080,7 +1085,7 @@ def run(apk, labels, results, suite, previous=None, formal=False):
     except Exception:
         # The system log identifies early SDL, linker and Java failures even
         # when the game never reaches the cartridge observer.
-        diagnostic = adb('logcat', '-d', '-s', 'SDL:V', 'SDL/APP:V', 'MAME:V', 'AndroidRuntime:E',
+        diagnostic = adb('logcat', '-d', '-s', 'SDL:V', 'SDL/APP:V', 'MAME:V', 'BattleCityPad:D', 'ControllerInput:D', 'AndroidRuntime:E',
                          'linker:E', 'libc:F', 'DEBUG:F', check=False)
         (results/'application.log').write_bytes(diagnostic)
         (results/'app-files.txt').write_bytes(private('ls','-lR','files',check=False))
@@ -1100,7 +1105,7 @@ def run(apk, labels, results, suite, previous=None, formal=False):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ('apk','labels','results'): parser.add_argument(name,type=Path)
-    parser.add_argument('--suite',action='append',choices=('floor','direct-check','presentation','geometry','pipeline','controls','menu-samples','coop-endings','timing','auto-frameskip','render','scenes','candidate-controls','prototype','held-out'))
+    parser.add_argument('--suite',action='append',choices=('nintendo','floor','direct-check','presentation','geometry','pipeline','controls','menu-samples','coop-endings','timing','auto-frameskip','render','scenes','candidate-controls','prototype','held-out'))
     parser.add_argument('--formal',action='store_true',help='measure the packaged candidate and capture its software reference')
     parser.add_argument('--record-candidate-failure',action='store_true',
                         help='record a failing optional candidate control run for the release selector')

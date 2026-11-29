@@ -5,7 +5,7 @@
          // We cannot use InputDevice.isVirtual before API 16, so let's accept
          // only nonnegative device ids (VIRTUAL_KEYBOARD equals -1)
 -        if ((device == null) || (deviceId < 0)) {
-+        if ((device == null) || (deviceId < 0) || "virtual-search".equals(device.getName())) {
++        if ((device == null) || (deviceId < 0) || "virtual-search".equals(device.getName()) || TvGamepads.owns(device)) {
              return false;
          }
          int sources = device.getSources();
@@ -19,3 +19,11 @@
                  ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD)
          );
      }
+@@ -233,6 +233,7 @@
+     synchronized void pollInputDevices() {
++        TvGamepads.pollInputDevices();
+         int[] deviceIds = InputDevice.getDeviceIds();
+ 
+         for (int device_id : deviceIds) {
+             if (SDLControllerManager.isDeviceSDLJoystick(device_id)) {
+                 SDLJoystick joystick = getJoystick(device_id);

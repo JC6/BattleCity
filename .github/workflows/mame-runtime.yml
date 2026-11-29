@@ -385,7 +385,7 @@ jobs:
         env:
           BATTLECITY_DEVICE_TIMEOUT: '180'
         run: |
-          bash tests/nes/television-avd.sh deliverable/tv-armeabi-v7a.apk build/shared/game.lbl build/tv-arm32-result --suite controls
+          bash tests/nes/television-avd.sh deliverable/tv-armeabi-v7a.apk build/shared/game.lbl build/tv-arm32-result --suite controls --suite nintendo
           jq -e '.abi == "armeabi-v7a"' build/tv-arm32-result/installed-package.json
       - uses: actions/upload-artifact@v4
         if: always() && matrix.abi == 'armeabi-v7a' && inputs.cartridge == 'game'

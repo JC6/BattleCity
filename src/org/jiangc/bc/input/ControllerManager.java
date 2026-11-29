@@ -39,7 +39,7 @@ public final class ControllerManager implements InputManager.InputDeviceListener
         public Pad(int id,String descriptor,String name,int vendorId,int productId,List<Axis> axes){
             this(id,descriptor,name,vendorId,productId,axes,ControllerProfile.GAMEPAD|ControllerProfile.JOYSTICK,false);
         }
-        public ControllerProfile profile(){return ControllerProfile.detect(vendorId,productId,name);}
+        public ControllerProfile profile(){return ControllerProfile.detectPad(vendorId,productId,name,sources);}
         public boolean eligible(){return profile().accepts(virtual,sources,name);}
         public Stick stick(){return profile().stick(axes);}
     }
@@ -54,8 +54,11 @@ public final class ControllerManager implements InputManager.InputDeviceListener
 
     public ControllerManager(Context context){this(context,null);}
     public ControllerManager(Context context,DeviceSource source) {
+        this(context, source, (context.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
+    }
+    public ControllerManager(Context context, DeviceSource source, boolean debugInput) {
         input = context.getSystemService(InputManager.class);
-        debugInput=(context.getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)!=0;
+        this.debugInput = debugInput;
         devices=source!=null?source:new DeviceSource(){
             public Pad get(int id){
                 InputDevice d=input.getInputDevice(id);if(d==null)return null;
@@ -162,14 +165,15 @@ public final class ControllerManager implements InputManager.InputDeviceListener
                 " sources=0x"+Integer.toHexString(p.sources())+" profile="+p.profile()+" axes="+p.axes()+" reason="+reason);
     }
 
-    public boolean key(KeyEvent event) {
+    public boolean key(KeyEvent event) { return key(event, false); }
+    public boolean key(KeyEvent event, boolean gamepadOnly) {
         if(systemKey(event.getKeyCode()))return false;
         Pad raw=raw(event.getDeviceId()),device=raw!=null&&raw.eligible()?raw:null;
         if(raw!=null&&device==null&&joycon(raw)){tracePad(raw,"key rejected");return false;}
         if(device!=null&&device.profile().systemButton(event.getKeyCode(),event.getScanCode()))return false;
         if(device!=null)ensure(device);
         Button button = mappedButton(device,event);
-        boolean gamepad = device!=null&&!remoteCommand(device,event.getKeyCode());
+        boolean gamepad = device!=null&&(gamepadOnly || !remoteCommand(device,event.getKeyCode()));
         if (!gamepad && button == null) return false;
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
         if (event.getAction() != KeyEvent.ACTION_UP && !down) return false;
@@ -212,7 +216,7 @@ public final class ControllerManager implements InputManager.InputDeviceListener
     public boolean motion(MotionEvent event) {
         Pad device=pad(event.getDeviceId());
         if (device==null || !(event.isFromSource(InputDevice.SOURCE_JOYSTICK)
-                || (device.profile().isJoycon() && (event.isFromSource(InputDevice.SOURCE_GAMEPAD)
+                || (device.profile().isNintendo() && (event.isFromSource(InputDevice.SOURCE_GAMEPAD)
                     || event.isFromSource(InputDevice.SOURCE_DPAD)||event.isFromSource(InputDevice.SOURCE_KEYBOARD))))
                 || event.getActionMasked() != MotionEvent.ACTION_MOVE) return false;
         ensure(device);InputHub.Device d=hub.device(device.id());

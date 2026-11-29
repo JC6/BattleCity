@@ -3,6 +3,9 @@ package org.jiangc.bc.runtime;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.widget.RelativeLayout;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import org.libsdl.app.TvGamepads;
 import org.libsdl.app.SDLActivity;
 import java.io.File;
 import java.io.IOException;
@@ -11,6 +14,30 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 
 public final class GameActivity extends SDLActivity {
+    private TvGamepads gamepads;
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        return (gamepads != null && gamepads.key(event)) || super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        return (gamepads != null && gamepads.motion(event)) || super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        if (!focused && gamepads != null) gamepads.releaseButtons();
+        super.onWindowFocusChanged(focused);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (gamepads != null) gamepads.close();
+        super.onDestroy();
+    }
+
     private boolean showingMenu;
     private int bufferScale;
     private boolean smallBuffer;
@@ -28,6 +55,7 @@ public final class GameActivity extends SDLActivity {
         }
         super.onCreate(state);
         if (mLayout == null || mSurface == null) return;
+        gamepads = new TvGamepads(this);
         applyWallpaper(wallpaperMode(-1));
         mLayout.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) ->
                 resizeSurface(r - l, b - t));
@@ -87,6 +115,7 @@ public final class GameActivity extends SDLActivity {
 
     public void showSystemMenu(boolean visible) {
         runOnUiThread(() -> {
+            if (gamepads != null) gamepads.showMenu(visible);
             showingMenu = visible;
             resizeSurface(mLayout.getWidth(), mLayout.getHeight());
         });

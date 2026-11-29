@@ -46,6 +46,10 @@ android {
     if (System.getenv('ANDROID_NDK_HOME')) {
         ndkPath System.getenv('ANDROID_NDK_HOME')
     }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
     buildFeatures { buildConfig true }
     buildTypes {
         candidate {
@@ -65,7 +69,10 @@ android {
     }
     sourceSets.main {
         java.srcDir new File(tree, 'android-project/app/src/main/java')
-        java.exclude 'org/mamedev/**'
+        java.srcDir '../../src'
+        java.include 'org/libsdl/app/**', 'org/jiangc/bc/runtime/**',
+                'org/jiangc/bc/input/ControllerManager.java', 'org/jiangc/bc/input/ControllerProfile.java',
+                'org/jiangc/bc/input/InputHub.java'
         jniLibs.srcDir nativeDir
         assets.srcDir layout.buildDirectory.dir('generated/cartridge')
     }
