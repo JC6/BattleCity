@@ -101,9 +101,11 @@ def exercise(results):
                 tv.wait_gamepad_change(pid, b'disconnected')
                 right = pad(stack, events, 3, 'right', numbered=True)
                 tv.wait_gamepad_change(pid, b'reconnected')
-                marker = tv.check(lambda s: s['shot2'] != 1, 'previous P2 shot finished')['frame']
+                marker = tv.check(lambda s: s['mode'] == 1 and s['p2_ready'],
+                                  'P2 ready after the previous shot and impact')['frame']
                 right.tap(0x121)
                 fired = tv.check(lambda s: s['fire2'] > marker, 'reconnected Joy-Con fired a new shot')
+                moved['reconnectedInputFrame'] = marker
                 moved['reconnectedFire2'] = fired['fire2']
             primary.tap(tv.START)
             tv.check(lambda s: s['mode'] == 5, case + ' paused')

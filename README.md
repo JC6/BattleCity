@@ -13,7 +13,9 @@ Web 与 Android TV 共用一张由 cc65 编译的 NES 卡带，运行在同一�
 
 Android TV 按系统支持的 ABI 选择本地安装包。[32 位 ARM（armeabi-v7a）](build/battlecity/BattleCity-TV-armeabi-v7a.apk) · [64 位 ARM（arm64-v8a）](build/battlecity/BattleCity-TV.apk)
 
-32 位手柄修复包已在启用 ARM 翻译的 Android 14 TV 模拟器上覆盖安装。测试通过 Android 内核模拟蓝牙 Pro 手柄和左右 Joy-Con，验证了单人、混合双人、开游戏后连接和单侧重连。旧版双人存档、缩略图和写保护在升级后均已核对，读档后仍可用普通手柄控制 2P。[安装包签名](build/stage-validation/nintendo-controls/apk.json) · [任天堂手柄验收](build/stage-validation/nintendo-controls/final/nintendo/result.json) · [存档升级记录](build/stage-validation/nintendo-controls/final/upgrade.json)
+32 位 ARM 版在关闭抗锯齿和扫描线时，以 NES 原生的 256×240 绘制游戏，再由 Android 放大到所选画面尺寸，像素边缘略软。系统菜单和开启滤镜的游戏使用完整窗口分辨率。在同一台通过 ARM 指令翻译运行 APK 的 Android 14 TV 模拟器上，关闭内部性能计数器后，普通战斗的实际显示帧率中位数由 10.1 升至 19.3 帧/秒。游戏速度由正常速度的 17.3% 升至 31.0%，卡带音频由 17.2% 升至 31.0%。这台模拟器仍低于实时播放目标，实体电视的帧率和扬声器播放效果待确认。[本轮性能实测](build/stage-validation/arm32-fluency/summary.json) · [上一版 32 位安装包](build/battlecity/BattleCity-TV-armeabi-v7a-previous.apk)
+
+32 位版支持 Switch Pro 手柄和左右 Joy-Con。本轮在电视模拟器上验证了单人、混合双人、开游戏后连接和单侧重连，还验证了覆盖安装后恢复旧版双人存档、缩略图和写保护，再用普通手柄控制 2P。[手柄验收](build/stage-validation/arm32-fluency/input/nintendo/result.json) · [存档升级记录](build/stage-validation/arm32-fluency/upgrade/upgrade.json)
 
 Web 解压后通过 HTTP 打开，按 Enter 启动。标题滚动时可按 Enter 跳过，坦克游标出现后按 Enter 选择单人。在选关画面按 J 或 K 切换关卡，Enter 开战，WASD 移动，J 或 K 开火。按右 Shift 可在标题画面切换双人或地图编辑。击毁本关最后一辆敌车后自动计分并进入下一关。工具链、存档、回退和完整双人键位见[运行说明](runtime/README.md)。
 

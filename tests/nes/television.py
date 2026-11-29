@@ -113,13 +113,20 @@ end
 {rewind}
 local ram=manager.machine.devices[":maincpu"].spaces.program
 local tick,p1,p2=0,0,0
+-- A shot can hit a nearby brick before the next displayed frame.
+p1_launch=ram:install_write_tap({addresses['shots']+3},{addresses['shots']+3},"P1 launch",function(_,value)
+  if value==1 then p1=tick+1 end
+end)
+p2_launch=ram:install_write_tap({addresses['shots']+7},{addresses['shots']+7},"P2 launch",function(_,value)
+  if value==1 then p2=tick+1 end
+end)
 emu.register_frame_done(function()
   tick=tick+1
-  if ram:read_u8({addresses['shots']+3})==1 then p1=tick end
-  if ram:read_u8({addresses['shots']+7})==1 then p2=tick end
   if tick%3~=0 then return end
+  local p2_ready=ram:read_u8({addresses['tanks']+16})==1 and
+      ram:read_u8({addresses['shots']+7})==0 and ram:read_u8({addresses['shot_blast']+1})==0
   local file=assert(io.open("{directory}/tv-observation.tmp","w"))
-  file:write(table.concat({{{reads},manager.ui.menu_active and 1 or 0,p1,p2,tick,math.floor(manager.machine.time:as_double()*1000000)}},','))
+  file:write(table.concat({{{reads},manager.ui.menu_active and 1 or 0,p1,p2,tick,math.floor(manager.machine.time:as_double()*1000000),p2_ready and 1 or 0}},','))
   file:close()
   assert(os.rename("{directory}/tv-observation.tmp","{directory}/tv-observation"))
 end)
@@ -128,9 +135,9 @@ end)
 
 def state():
     raw = private('cat','files/tv-observation',check=False).strip()
-    if not re.fullmatch(rb'[0-9]+(,[0-9]+){14}', raw):
+    if not re.fullmatch(rb'[0-9]+(,[0-9]+){15}', raw):
         return {}
-    keys = 'mode players selection stage scroll y1 y2 shot1 shot2 ready menu fire1 fire2 frame emu_us'.split()
+    keys = 'mode players selection stage scroll y1 y2 shot1 shot2 ready menu fire1 fire2 frame emu_us p2_ready'.split()
     return dict(zip(keys,map(int,raw.split(b','))))
 
 
@@ -511,6 +518,8 @@ def record_render(results, labels, directory, write_private, scenes_only=False, 
         match=re.match(r'^scale([1-4])(?:-|$)',mode)
         if mode=='low-buffer' or match:
             write_private('tv-low-buffer',match[1] if match else '1')
+        elif mode in ('baseline','repeat','layout'):
+            write_private('tv-low-buffer','0')
         else:
             private('rm','-f','files/tv-low-buffer')
         write_private('nes.ini', ini + (f'scalemode {scale}\n' if scale else ''))

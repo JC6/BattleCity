@@ -39,7 +39,7 @@ public final class GameActivity extends SDLActivity {
     }
 
     private boolean showingMenu;
-    private int bufferScale;
+    private int bufferScale = BuildConfig.NATIVE_GAME_BUFFER ? 1 : 0;
     private boolean smallBuffer;
 
     @Override
@@ -48,7 +48,7 @@ public final class GameActivity extends SDLActivity {
         if (marker.isFile()) {
             try {
                 String value = new String(Files.readAllBytes(marker.toPath()), java.nio.charset.StandardCharsets.US_ASCII).trim();
-                if (value.matches("[1-4]")) bufferScale = Integer.parseInt(value);
+                if (value.matches("[0-4]")) bufferScale = Integer.parseInt(value);
             } catch (IOException error) {
                 android.util.Log.w("BattleCity", "Cannot read test buffer scale", error);
             }

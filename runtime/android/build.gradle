@@ -60,6 +60,7 @@ android {
     }
     defaultConfig {
         buildConfigField 'boolean', 'TV_SURFACE', 'false'
+        buildConfigField 'boolean', 'NATIVE_GAME_BUFFER', (abi == 'armeabi-v7a').toString()
         applicationId 'org.jiangc.bc.runtime'
         minSdk 34
         targetSdk 34
