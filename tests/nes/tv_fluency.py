@@ -101,9 +101,9 @@ def game_buffer():
     raise RuntimeError('No active game SurfaceView buffer')
 
 
-def measure(mode, scene, labels, directory, out, production_clock):
+def measure(mode, scene, labels, directory, out, production_clock, previous_native_buffer=False):
     tv.adb('shell', 'am', 'force-stop', tv.PACKAGE)
-    small = mode.startswith('native-') or mode == 'core-only'
+    small = mode.startswith('native-') or mode == 'core-only' or (mode == 'previous' and previous_native_buffer)
     if mode == 'core-only':
         write('tv-core-only','1')
     if mode == 'full-software':
@@ -191,6 +191,8 @@ def main():
     parser.add_argument('--scene', nargs='+', choices=SCENES, default=SCENES)
     parser.add_argument('--production-clock', action='store_true',
                         help='leave native profiling off and measure the game clock plus cartridge PCM')
+    parser.add_argument('--previous-native-buffer', action='store_true',
+                        help='expect the previous ARMv7 APK to use its native 256×240 game buffer')
     args = parser.parse_args()
     if args.production_clock and 'core-only' in args.mode:
         parser.error('core-only requires the native frame profiler')
@@ -214,7 +216,7 @@ def main():
             out.mkdir(exist_ok=True)
             (out/'result.json').unlink(missing_ok=True)
             try:
-                result = measure(mode, scene, args.labels, directory, out, args.production_clock)
+                result = measure(mode, scene, args.labels, directory, out, args.production_clock, args.previous_native_buffer)
                 markers.add(result['battle'])
                 assert len(markers) == 1, markers
                 (out/'result.json').write_text(json.dumps(result, indent=2)+'\n')

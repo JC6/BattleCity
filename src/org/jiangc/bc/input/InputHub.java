@@ -30,6 +30,7 @@ public final class InputHub {
         private final Set<String> blocked=new HashSet<>();
         private final Buttons buttons=new Buttons();
         private boolean neutralRequired;
+        private boolean axisDisplaced;
         private int stickAxis;
         private Device(int id,String descriptor,ControllerProfile profile){
             this.id=id;this.descriptor=descriptor;this.profile=profile;
@@ -59,6 +60,15 @@ public final class InputHub {
             if(!paired){first=device;firstDescriptor=device.descriptor;ready=true;}
         }
         public boolean ready(){return ready;}
+        public boolean readyForResume(){
+            if(!ready)return false;
+            for(Device d : new Device[]{first,second}) {
+                if(d==null)continue;
+                if(d.axisDisplaced || !d.blocked.isEmpty())return false;
+                for(Button button:d.sources.values())if(button!=Button.START)return false;
+            }
+            return true;
+        }
         public List<Integer> deviceIds(){
             List<Integer> ids=new ArrayList<>();
             if(online(first))ids.add(first.id);if(online(second))ids.add(second.id);
@@ -209,6 +219,7 @@ public final class InputHub {
         float threshold=Float.isFinite(deadZone)?Math.max(.25f,Math.min(.95f,deadZone)):.25f;
         float ax=Math.abs(x),ay=Math.abs(y);
         boolean neutral=ax<=threshold&&ay<=threshold&&Math.abs(hatX)<.5f&&Math.abs(hatY)<.5f;
+        d.axisDisplaced=!neutral;
         if(d.neutralRequired){if(neutral)d.neutralRequired=false;return;}
         // The NES has four directions. Normalize analog diagonals before the
         // game's digital priority, with amplitude hysteresis, never a time delay.

@@ -6,6 +6,13 @@ import time
 import television as tv
 
 
+def field_border(image):
+    # The default 4:3 battlefield has a stationary grey border at 20% of the TV width.
+    rgb = tv.screen_rgb(image, '160:90')
+    offset = 3 * (45 * 160 + 32)
+    return tuple(rgb[offset:offset + 3])
+
+
 def pad(stack, events, number, kind, numbered=False):
     # Linux event codes from the native Nintendo and simple numbered HID reports.
     product, name = {'pro': (0x2009, 'Pro Controller'), 'left': (0x2006, 'Joy-Con (L)'),
@@ -97,11 +104,25 @@ def exercise(results):
                 finally:
                     left.event(1, 0x123, 0)
                 pid = tv.adb('shell', 'pidof', '-s', tv.PACKAGE).decode().strip()
+                tv.check(lambda s: s['p2_ready'], 'P2 ready before disconnect')
+                before = field_border(tv.adb('exec-out', 'screencap', '-p'))
                 right.close()
                 tv.wait_gamepad_change(pid, b'disconnected')
+                time.sleep(.35)
+                frozen = tv.state()
+                paused_image = tv.adb('exec-out', 'screencap', '-p')
+                (results/'p2-disconnected.png').write_bytes(paused_image)
+                dimmed = field_border(paused_image)
+                assert min(before) > 55 and max(before) - min(before) <= 10, before
+                assert all(0.5 * old <= new <= 0.8 * old for old, new in zip(before, dimmed)), (before, dimmed)
+                moved['borderRGB'] = {'playing': before, 'paused': dimmed}
                 right = pad(stack, events, 3, 'right', numbered=True)
                 tv.wait_gamepad_change(pid, b'reconnected')
-                marker = tv.check(lambda s: s['mode'] == 1 and s['p2_ready'],
+                right.tap(0x121)
+                assert tv.state()['emu_us'] == frozen['emu_us'], 'reconnect or fire resumed play'
+                (results/'p2-reconnected.png').write_bytes(tv.adb('exec-out','screencap','-p'))
+                right.tap(0x129)  # numbered Joy-Con + (BUTTON_10)
+                marker = tv.check(lambda s: s['mode'] == 1 and s['p2_ready'] and s['emu_us'] > frozen['emu_us'],
                                   'P2 ready after the previous shot and impact')['frame']
                 right.tap(0x121)
                 fired = tv.check(lambda s: s['fire2'] > marker, 'reconnected Joy-Con fired a new shot')

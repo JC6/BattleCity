@@ -126,6 +126,11 @@ async function measure() {
                 delete document.hidden;
                 document.dispatchEvent(new Event('visibilitychange'));
             });
+            if (await page.evaluate(() => Module.hostHold)) {
+                await page.waitForTimeout(300);
+                assert.equal(await page.evaluate(() => clockSample.emu), hidden);
+                await page.keyboard.press('Enter');
+            }
             await page.waitForFunction(t => clockSample.emu>t, hidden);
             const resumed = await page.evaluate(() => clockSample.emu);
             assert.ok(resumed-hidden<.35, 'background time was replayed');

@@ -13,8 +13,33 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 
-public final class GameActivity extends SDLActivity {
+public final class GameActivity extends SDLActivity implements TvGamepads.Session {
     private TvGamepads gamepads;
+    private android.widget.TextView pauseHint;
+    private boolean resumed;
+    private static native int activePlayers();
+    private static native void setHostHold(boolean paused);
+    @Override public int participants() { return activePlayers(); }
+    @Override public boolean foreground() { return resumed && hasWindowFocus(); }
+    @Override public void hold(boolean paused) { setHostHold(paused); }
+    @Override public void hint(String text) {
+        if (pauseHint.getText().toString().equals(text)) return;
+        pauseHint.setText(text);
+        pauseHint.setVisibility(text.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        if (gamepads != null) gamepads.interrupt(-1);
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+    }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
@@ -28,7 +53,10 @@ public final class GameActivity extends SDLActivity {
 
     @Override
     public void onWindowFocusChanged(boolean focused) {
-        if (!focused && gamepads != null) gamepads.releaseButtons();
+        if (!focused && gamepads != null) {
+            gamepads.interrupt(-1);
+            gamepads.releaseButtons();
+        }
         super.onWindowFocusChanged(focused);
     }
 
@@ -55,7 +83,18 @@ public final class GameActivity extends SDLActivity {
         }
         super.onCreate(state);
         if (mLayout == null || mSurface == null) return;
-        gamepads = new TvGamepads(this);
+        pauseHint = new android.widget.TextView(this);
+        pauseHint.setTextColor(android.graphics.Color.WHITE);
+        pauseHint.setBackgroundColor(0xee17171a);
+        pauseHint.setTextSize(18);
+        int pad = Math.round(12 * getResources().getDisplayMetrics().density);
+        pauseHint.setPadding(pad, pad / 2, pad, pad / 2);
+        pauseHint.setVisibility(android.view.View.GONE);
+        RelativeLayout.LayoutParams notice = new RelativeLayout.LayoutParams(-2, -2);
+        notice.addRule(RelativeLayout.CENTER_HORIZONTAL);
+        notice.topMargin = pad * 2;
+        mLayout.addView(pauseHint, notice);
+        gamepads = new TvGamepads(this, this);
         applyWallpaper(wallpaperMode(-1));
         mLayout.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) ->
                 resizeSurface(r - l, b - t));
@@ -123,6 +162,14 @@ public final class GameActivity extends SDLActivity {
 
     private void resizeSurface(int width, int height) {
         if (width <= 0 || height <= 0) return;
+        if (pauseHint != null) {
+            RelativeLayout.LayoutParams notice = (RelativeLayout.LayoutParams) pauseHint.getLayoutParams();
+            int margin = Math.round(height * .05f);
+            if (notice.topMargin != margin) {
+                notice.topMargin = margin;
+                pauseHint.setLayoutParams(notice);
+            }
+        }
         int mode = screenMode(-1);
         float aspect = mode == 2 ? 256f / 224 : 4f / 3;
         int screenWidth = mode == 3 ? width :

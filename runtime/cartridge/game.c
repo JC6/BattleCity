@@ -74,6 +74,7 @@ enum { STAGE_LIVE, STAGE_WON, STAGE_LOST };
 static u8 ending, ruined, tally_row, counted[2], totals[2], tally_frame;
 static void game_over_page(void);
 static void finish_loss_tally(void);
+static void finish_custom_game(void);
 u8 rng, rng_index, combat_frame, clock_high;
 #pragma bss-name (push,"ZEROPAGE")
 static u8 sprite_phase;
@@ -614,6 +615,14 @@ static void tally(void) {
 #pragma code-name(push, "ENDING")
 static void finish_loss_tally(void) {
   wait_frame(); wait_frame(); wait_frame();
+  finish_custom_game();
+}
+#pragma code-name(pop)
+/* Append the cleanup after the old pose code. A suspended frame can resume at
+   any of the original waits, including the tail jump into GAME OVER. */
+#pragma code-name(push, "CLEANUP")
+static void finish_custom_game(void) {
+  custom = 0;
   game_over_page();
 }
 #pragma code-name(pop)

@@ -27,7 +27,7 @@
 +	double const elapsed_ms = now - previous_ms;
 +	auto &scheduler = machine->scheduler();
 +	int const visibility = EM_ASM_INT({
-+		if (document.hidden) return 2;
++		if (document.hidden || Module.hostHold) return 2;
 +		const changed = Module.clockVisibilityChanged;
 +		Module.clockVisibilityChanged = false;
 +		return changed ? 1 : 0;
@@ -89,11 +89,12 @@
  
  	// cancel the emscripten loop if the system has been told to exit
  	if (machine->exit_pending())
-@@ -1495,6 +1533,7 @@
+@@ -1495,6 +1533,8 @@
  	emscripten_running_machine = machine;
  	EM_ASM (
  		JSMESS.running = true;
 +		document.addEventListener("visibilitychange", () => { Module.clockVisibilityChanged = true; });
++		ready();
  	);
  	emscripten_set_main_loop(&(emscripten_main_loop), 0, 1);
  }

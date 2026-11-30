@@ -816,6 +816,10 @@ def run(apk, labels, results, suite, previous=None, formal=False):
                        *(f'files/tv-fixed-probe-{n}' for n in range(4))])
     test_files.extend((slot,slot+'.png',slot+'.lock'))
     if slot!=current_slot: test_files.extend((current_slot,current_slot+'.png',current_slot+'.lock'))
+    if previous:
+        for first in {slot,current_slot}:
+            for number in (2,3,4):
+                test_files.extend(first.removesuffix('1.sta')+f'{number}.sta'+suffix for suffix in ('','.png','.lock'))
     for name in test_files:
         if private('ls','-d',name,check=False).strip()==name.encode():
             raise RuntimeError('Use a clean TV test profile: found '+name)
@@ -969,11 +973,34 @@ def run(apk, labels, results, suite, previous=None, formal=False):
             for _ in range(2):
                 one.tap(EAST)
             check(lambda s:not s['menu'],'return from staff credits to the title')
+            if not previous:
+                one.tap(SELECT)
+                one.tap(SELECT)
+                one.tap(START)
+                check(lambda s:s['mode']==2,'Construction editor')
+                adb('shell','input','keyevent','KEYCODE_HOME')
+                adb('shell','am','start','-W','-n',PACKAGE+'/.GameActivity')
+                presented(6)
+                frozen=state()
+                one.tap(SOUTH)
+                assert state()['emu_us']==frozen['emu_us'], 'paint resumed the editor'
+                one.tap(START)
+                check(lambda s:s['mode']==2 and s['emu_us']>frozen['emu_us'],'fresh Start resumed the editor')
+                adb('shell','am','force-stop',PACKAGE)
+                launch()
             one.tap(START)
             check(lambda s:s['mode']==6,'solo stage selection')
             one.tap(START)
             check(lambda s:s['mode']==1 and s['players']==1,'solo battlefield')
             settled=check(lambda s:s['y1']==192,'solo spawn')
+            if not previous:
+                two.tap(SOUTH)
+                pid=adb('shell','pidof','-s',PACKAGE).decode().strip()
+                two.close()
+                wait_gamepad_change(pid,b'disconnected')
+                after=state()['emu_us']
+                check(lambda s:s['emu_us']>after+100000,'unused P2 disconnect left solo play running')
+                pads[1]=two=Pad(2,events)
             sampled_at=time.monotonic()
             history=check(lambda s:s['frame']>=settled['frame']+150,'rewind history')
             game_seconds=(history['emu_us']-settled['emu_us'])/1_000_000
@@ -1043,6 +1070,13 @@ def run(apk, labels, results, suite, previous=None, formal=False):
             adb('shell','am','force-stop',PACKAGE)
             if previous:
                 before = private('cat',slot)
+                # Exercise migration of all slots, including an old state
+                # without a thumbnail and a second protected slot.
+                for number in (2,3,4):
+                    target=slot.removesuffix('1.sta')+f'{number}.sta'
+                    private('cp','-p',slot,target)
+                    if number!=3: private('cp','-p',slot+'.png',target+'.png')
+                    if number==4: private('cp','-p',slot+'.lock',target+'.lock')
                 adb('install','-r',str(apk))
                 verify_install(apk, results)
                 assert before==private('cat',slot) and preview==private('cat',slot+'.png')
@@ -1052,9 +1086,15 @@ def run(apk, labels, results, suite, previous=None, formal=False):
                 assert wait(lambda: private('cat',current_slot,check=False),lambda data: data==before,'copied previous slot')==before
                 assert private('cat',current_slot+'.png')==preview and private('ls',current_slot+'.lock',check=False).strip()==(current_slot+'.lock').encode()
                 assert private('cat',slot)==before and private('cat',slot+'.png')==preview
+                for number in (2,3,4):
+                    target=current_slot.removesuffix('1.sta')+f'{number}.sta'
+                    assert private('cat',target)==before
+                    if number!=3: assert private('cat',target+'.png')==preview
+                    else: assert private('ls',target+'.png',check=False).strip()!=(target+'.png').encode()
+                    assert (private('ls',target+'.lock',check=False).strip()==(target+'.lock').encode())==(number==4)
                 (results/'upgrade.json').write_text(json.dumps({'slotSha256':hashlib.sha256(before).hexdigest(),
                                                               'previousCartridge':prior,'cartridge':digest,
-                                                              'thumbnailPreserved':True,'lockPreserved':True}))
+                                                              'thumbnailPreserved':True,'lockPreserved':True,'slotsVerified':4}))
             open_system_menu(one)
             check(lambda s:s['menu'],'load menu')
             reach(load_button,one.down,'Load')
@@ -1072,7 +1112,15 @@ def run(apk, labels, results, suite, previous=None, formal=False):
             wait_gamepad_change(pid, b'disconnected')
             pads[1]=two=Pad(2,events)
             wait_gamepad_change(pid, b'reconnected')
-            old=state()['y2']
+            frozen=state()
+            two.direction(-1)
+            presented(6)
+            assert state()['emu_us']==frozen['emu_us'], 'held stick resumed the disconnected match'
+            two.tap(START)
+            assert state()['emu_us']==frozen['emu_us'], 'Start while moving resumed the match'
+            two.direction(0)
+            two.tap(START)
+            old=check(lambda s:s['emu_us']>frozen['emu_us'],'fresh P2 Start resumed play')['y2']
             two.direction(-1)
             check(lambda s:s['y2']<old-3,'reconnected player 2')
             two.direction(0)
@@ -1083,7 +1131,12 @@ def run(apk, labels, results, suite, previous=None, formal=False):
             adb('shell','am','start','-W','-a','android.intent.action.MAIN',
                 '-c','android.intent.category.LEANBACK_LAUNCHER','-n',PACKAGE+'/.GameActivity')
             assert adb('shell','pidof','-s',PACKAGE).decode().strip()==pid, 'foreground return restarted SDL'
-            resumed=check(lambda s:s['frame']>background['frame']+6 and s['mode']==5 and s['players']==2,
+            presented(6)
+            frozen=state()
+            presented(8)
+            assert state()['emu_us']==frozen['emu_us'], 'foreground return advanced native pause'
+            one.tap(START)
+            resumed=check(lambda s:s['emu_us']>frozen['emu_us'] and s['mode']==5 and s['players']==2,
                           'foreground resume')
             for key in ('stage','y1','y2'):
                 assert resumed[key]==background[key], key

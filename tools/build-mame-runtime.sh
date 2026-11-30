@@ -49,6 +49,7 @@ python3 "$tree/scripts/build/file2str.py" "$repo/runtime/menu-regular.bdc" "$tre
         tv-startup tv-gamepads rewind-boundary
     )
     if [[ $platform == android ]]; then patches+=(tv-render tv-surface tv-native tv-compositor tv-stages tv-egl tv-isolation tv-damage); fi
+    if [[ $platform == web ]]; then patches+=(web-notices); fi
     for i in "${!patches[@]}"; do patches[i]="$repo/runtime/${patches[i]}.patch"; done
     mapfile -t files < <(sed -n 's|^--- a/||p' "${patches[@]}" | sort -u)
     stage=$(mktemp -d)
@@ -66,6 +67,9 @@ cp "$repo/runtime/screen-preview.h" "$tree/src/frontend/mame/ui/screen-preview.h
 cp "$repo/runtime/staff-roll.inc" "$tree/src/frontend/mame/ui/staff-roll.inc"
 cp "$repo/runtime/menu-slot-emblem.h" "$tree/src/frontend/mame/ui/menu-slot-emblem.h"
 cp "$repo/runtime/menu-picture-icons.h" "$tree/src/frontend/mame/ui/menu-picture-icons.h"
+# The diagnostic cartridge has no game session. Resolve the game fields from
+# the same build as the ROM so display code never guesses at NES RAM offsets.
+python3 "$repo/runtime/cartridge/session.py" "${rom%.nes}.lbl" "$tree/src/frontend/mame/ui/cartridge-session.h"
 if ! cmp -s "$repo/runtime/mainmenu.cpp" "$tree/src/frontend/mame/ui/mainmenu.cpp"; then
     cp "$repo/runtime/mainmenu.cpp" "$tree/src/frontend/mame/ui/mainmenu.cpp"
 fi
@@ -105,7 +109,7 @@ else
     mkdir -p "$out/site/licenses/MAME"
     cp "$tree/COPYING" "$tree"/docs/legal/* "$out/site/licenses/MAME/"
     cp "$repo/LICENSE" "$repo/runtime/cartridge/NOTICE" "$repo/runtime/Menu-Font-LICENSE.txt" "$out/site/licenses/"
-    cp "$tree/battlecity.js" "$tree/battlecity.wasm" "$repo/runtime/android/src/main/res/drawable-nodpi/"battle_{surround,stars,symbols}.jpg "$out/site/"
+    cp "$tree/battlecity.js" "$tree/battlecity.wasm" "$repo/runtime/browser/title.png" "$repo/runtime/android/src/main/res/drawable-nodpi/"battle_{surround,stars,symbols}.jpg "$out/site/"
     cartridge_hash=$(sha256sum < "$rom")
     predecessors=$(awk -v current="${cartridge_hash%% *}" '
         NF == 2 && $1 !~ /^#/ { parent[$1] = $2 }
@@ -118,5 +122,5 @@ else
             }
         }' "$repo/runtime/cartridge/save-compatibility.tsv")
     sed -e "s/@SAVE_PREDECESSORS@/$predecessors/g" -e "s/@CARTRIDGE_SHA256@/${cartridge_hash%% *}/g" "$repo/runtime/browser/index.html" > "$out/site/index.html"
-    (cd "$out/site" && python3 -m zipfile -c "$out/battlecity-web.zip" index.html battlecity.js battlecity.wasm battle_{surround,stars,symbols}.jpg licenses)
+    (cd "$out/site" && python3 -m zipfile -c "$out/battlecity-web.zip" index.html title.png battlecity.js battlecity.wasm battle_{surround,stars,symbols}.jpg licenses)
 fi

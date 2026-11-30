@@ -10,7 +10,7 @@ const labels = readFileSync(process.argv[3] || 'build/mame-runtime/web/game.lbl'
 const addresses = Object.fromEntries([...labels.matchAll(/^al ([\da-f]+) \._(\w+)$/gmi)]
     .map(([, address, name]) => [name, parseInt(address, 16)]));
 const fields = [['mode'], ['selection'], ['stage'], ['players'], ['frame'], ['tanks',1],
-    ['tanks',14], ['cursor_x'], ['design'], ['board'], ['shots',3], ['shots',7], ['tanks',11],['title_scroll'],['battle_ticks',1]];
+    ['tanks',14], ['cursor_x'], ['design'], ['board'], ['shots',3], ['shots',7], ['tanks',11],['title_scroll'],['battle_ticks',1],['custom']];
 const reads = fields.map(([name, offset = 0]) => {
     assert.ok(Number.isInteger(addresses[name]), name);
     if (name === 'design' || name === 'board') {
@@ -85,9 +85,9 @@ async function start(page, entry = url) {
                 return;
             }
             if (!String(message).startsWith('GAME_STATE ')) return;
-            const [mode, selection, stage, players, frame, y1, y2, cursor, design, board, shot1, shot2, shield, titleScroll, idleTimer] =
+            const [mode, selection, stage, players, frame, y1, y2, cursor, design, board, shot1, shot2, shield, titleScroll, idleTimer, custom] =
                 message.slice(11).split(',').map(Number);
-            window.gameState = {mode, selection, stage, players, frame, y1, y2, cursor, design, board, shot1, shot2, shield, titleScroll, idleTimer};
+            window.gameState = {mode, selection, stage, players, frame, y1, y2, cursor, design, board, shot1, shot2, shield, titleScroll, idleTimer, custom};
             if (window.observePress) window.observePress();
             if (shot1) window.seenShot1 = true;
             if (shot2) window.seenShot2 = true;
@@ -154,7 +154,8 @@ async function checkShooterPreview(page, mode) {
 
 // Only activate an item once its four cyan selection corners are on screen.
 async function screenFocus(page, rect) {
-    const png=await page.locator('#display').screenshot();
+    const clip=await page.locator('#display').boundingBox();
+    const png=await page.screenshot({clip});
     return page.evaluate(async ({png,rect:[x,y,w,h]}) => {
         const image=new Image();
         image.src='data:image/png;base64,'+png;
@@ -217,6 +218,7 @@ async function stateFilesDigest(page, slotPath) {
     return page.evaluate(async file => {
         const digests = [];
         for (const suffix of ['', '.png', '.lock']) {
+            if (suffix === '.lock' && !FS.analyzePath(file + suffix).exists) { digests.push(null); continue; }
             const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', FS.readFile(file + suffix)));
             digests.push(Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join(''));
         }
@@ -637,10 +639,115 @@ async function verifySoloControls(page, suite) {
     }
 }
 
+async function verifyInterruptions(page) {
+    await page.goto(url);
+    await page.locator('#title').evaluate(image => image.decode());
+    assert.equal(await page.locator('#title').evaluate(image => image.naturalWidth),256);
+    async function bothSizes(name) {
+        if (!process.env.BATTLECITY_CAPTURE_DIR) return;
+        const original = page.viewportSize();
+        for (const [width,height] of [[1280,720],[1920,1080]]) {
+            await page.setViewportSize({width,height});
+            await capture(page, name+'-'+height);
+        }
+        await page.setViewportSize(original);
+    }
+    await bothSizes('entry');
+    await start(page);
+    async function loseFocus(key) {
+        await page.keyboard.down(key);
+        await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+        const frozen = await page.evaluate(() => gameState);
+        await page.keyboard.up(key);
+        await page.keyboard.press('j');
+        await page.waitForTimeout(450);
+        assert.deepEqual(await page.evaluate(() => gameState), frozen);
+        assert.equal(await page.locator('#hold').isVisible(),true);
+        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await page.waitForTimeout(100);
+        assert.deepEqual(await page.evaluate(() => gameState), frozen);
+        await page.keyboard.press('Enter');
+        await page.waitForFunction(frame => gameState.frame !== frame, frozen.frame);
+        assert.equal(await page.evaluate(() => gameState.mode), frozen.mode);
+        assert.equal(await page.locator('#hold').isVisible(),false);
+        if (frozen.mode===2) {
+            const cursor=await page.evaluate(() => gameState.cursor);
+            await page.waitForTimeout(350);
+            assert.equal(await page.evaluate(() => gameState.cursor),cursor,'released editor direction remained held');
+        }
+    }
+    await bothSizes('title');
+    await menu(page,['Escape']);
+    await page.waitForFunction(() => document.querySelector('#display').dataset.menu === '1');
+    await page.evaluate(() => {
+        const sync=FS.syncfs;
+        try {
+            FS.syncfs=(_populate, done) => done(new Error('Storage quota exceeded'));
+            Module.persistGameState();
+        } finally { FS.syncfs=sync; }
+        Module.stateLoaded();
+    });
+    assert.match(await page.locator('output').textContent(),/could not persist/i);
+    const notice = await page.locator('#notice').boundingBox();
+    const viewport = page.viewportSize();
+    assert.ok(notice.x >= .62*viewport.width && notice.y > .75*viewport.height,
+        'A storage error must leave the menu title and footer controls visible');
+    await capture(page,'storage-notice');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#notice').isVisible(),false);
+    assert.equal(await page.evaluate(() => window.menuActive),true);
+    await menu(page,['Backspace']);
+    await page.waitForFunction(() => !window.menuActive);
+    await page.evaluate(() => Module.stateLoaded());
+    await page.waitForFunction(() => document.querySelector('#notice').hidden,null,{timeout:6000});
+    // Screenshots and notice timing can outlast the title's attract timer.
+    await start(page);
+    await press(page,'s',() => gameState.selection===1);
+    await press(page,'s',() => gameState.selection===2);
+    await press(page,'Enter',() => gameState.mode===2);
+    await press(page,'d',() => gameState.cursor>0);
+    await press(page,'j',() => gameState.design===26);
+    await bothSizes('construction');
+    await loseFocus('d');
+    await press(page,'Enter',() => gameState.mode===0);
+    await press(page,'Enter',() => gameState.mode===6);
+    await bothSizes('stage-choice');
+    await press(page,'Enter',() => gameState.mode===1 && gameState.custom===1);
+    await loseFocus('w');
+    await press(page,'Enter',() => gameState.mode===5);
+    await bothSizes('paused');
+    // The menu suite selects these same modes with the keyboard. Compare the
+    // resulting game viewports here with the same paused scene in every mode.
+    const {width,height} = page.viewportSize();
+    const previousMode = await page.evaluate(() => Module.screenMode(-1));
+    for (const [mode,aspect,scale] of [[0,4/3,.83],[1,4/3,1],[2,256/224,.83],[3,width/height,1]]) {
+        await page.evaluate(value => Module.screenMode(value), mode);
+        const bounds = await page.locator('#display').boundingBox();
+        const expectedWidth = Math.min(width,height*scale*aspect);
+        assert.ok(Math.abs(bounds.width-expectedWidth)<1 && Math.abs(bounds.height-expectedWidth/aspect)<1,
+            'Incorrect game viewport in display mode '+mode);
+        await capture(page,'display-mode-'+mode);
+    }
+    await page.evaluate(value => Module.screenMode(value), previousMode);
+    await loseFocus('j');
+    await press(page,'Enter',() => gameState.mode===1);
+    await page.waitForFunction(() => gameState.mode===4, null, {timeout:180000});
+    await bothSizes('loss-tally');
+    await page.waitForFunction(() => gameState.mode===0 && !gameState.titleScroll, null, {timeout:120000});
+    assert.equal(await page.evaluate(() => gameState.custom),0);
+    await press(page,'Enter',() => gameState.mode===6);
+    await press(page,'Enter',() => gameState.mode===1 && gameState.custom===0);
+}
+
 async function verify(engine, suite) {
     const browser = await engine.launch();
     try {
         const page = await browser.newPage();
+        if (suite === 'interruptions') {
+            await verifyInterruptions(page);
+            console.log(engine.name()+' passed focus recovery, manual pause and Construction loss reset');
+            return;
+        }
         if (suite === 'ending' || suite === 'campaign') {
             const cases = suite === 'ending' ? ['solo','coop','base','lives'] : ['solo','coop'];
             for (const scenario of cases) await verifyScenarios(page, suite, scenario === 'coop' ? 2 : 1, scenario);
@@ -707,6 +814,12 @@ async function verify(engine, suite) {
             'Home','ArrowLeft','Enter','Enter'], 'Game saved.');
         assert.equal(await slotDigest(page, 1), firstSlot, 'cancel changed slot one');
         const fourthSlot = await slotDigest(page, 4);
+        if (suite === 'upgrade') {
+            for (const slot of [2,3]) {
+                await menu(page,['Escape','Home','Enter','Home',...Array(slot-1).fill('ArrowRight'),'Enter','Enter'],'Game saved.');
+                await slotDigest(page,slot);
+            }
+        }
         await menu(page, ['Escape','Home','Enter','Home','Delete'], 'Slot lock saved.');
         // Check the compositor output for the NES background and visible
         // game pixels in the saved two-player preview.
@@ -740,12 +853,13 @@ async function verify(engine, suite) {
         await menu(page, ['Enter','ArrowLeft','Enter','End','Enter']);
         const upgrade = process.env.BATTLECITY_UPGRADE_URL;
         if (upgrade) assert.equal(new URL(upgrade).origin,new URL(url).origin,'upgrade requires the same browser origin');
-        const oldFiles = upgrade && await stateFilesDigest(page, slotPath);
+        const slotFiles = base => Promise.all([1,2,3,4].map(n => stateFilesDigest(page,base.replace(/1\.sta$/,n+'.sta'))));
+        const oldFiles = upgrade && await slotFiles(slotPath);
         await start(page,upgrade || url);
         let newSlot;
         if (upgrade) {
             newSlot = await page.evaluate(() => Module.arguments[Module.arguments.indexOf('-state_directory')+1]+'/nes/1.sta');
-            assert.deepEqual(await stateFilesDigest(page,newSlot),oldFiles,'upgraded state, thumbnail and lock');
+            assert.deepEqual(await slotFiles(newSlot),oldFiles,'all four upgraded states, thumbnails and locks');
         }
         assert.equal(await slotDigest(page, 4), fourthSlot, 'slot four changed after reload');
         assert.equal(await page.evaluate(() => Module.canvas.dataset.picture), '3', 'picture settings did not survive reload');
@@ -767,7 +881,7 @@ async function verify(engine, suite) {
         await page.waitForFunction(() => gameState.mode===0 && !gameState.titleScroll && !window.menuActive);
         if (upgrade) {
             if (newSlot !== slotPath) {
-                assert.deepEqual(await stateFilesDigest(page,slotPath),oldFiles,'migrated writes must preserve the old namespace');
+                assert.deepEqual(await slotFiles(slotPath),oldFiles,'migrated writes must preserve the old namespace');
             } else {
                 assert.equal(await page.evaluate(p => FS.analyzePath(p+'.lock').exists,slotPath),false);
                 assert.ok(await slotDigest(page,1),'updated save in the shared namespace');
@@ -799,7 +913,7 @@ async function verify(engine, suite) {
     if (suite === 'upgrade' && !process.env.BATTLECITY_UPGRADE_URL) {
         throw new Error('Set BATTLECITY_UPGRADE_URL to the destination package');
     }
-    if (suite && !['controls', 'menu-samples', 'upgrade'].includes(suite) && (requested !== 'chromium' || !['attract', 'opening', 'combat', 'ending', 'campaign', 'game', 'audio'].includes(suite))) {
+    if (suite && !['controls', 'menu-samples', 'upgrade', 'interruptions'].includes(suite) && (requested !== 'chromium' || !['attract', 'opening', 'combat', 'ending', 'campaign', 'game', 'audio'].includes(suite))) {
         throw new Error('Use controls, menu-samples or upgrade for either browser, or attract, opening, combat, ending, campaign, game or audio for Chromium');
     }
     for (const engine of [chromium, webkit]) {

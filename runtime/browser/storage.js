@@ -7,17 +7,17 @@ Module.preRun.push(function () {
     FS.mount(IDBFS, {}, '/local');
     FS.syncfs(true, function (error) {
         storageReady = !error;
-        if (error) report('Browser storage is unavailable.');
+        if (error) report('Browser storage is unavailable. Allow site storage to keep saves.', true);
         try {
             if (!error && copyCompatibleSlots()) {
                 FS.syncfs(false, function (saveError) {
-                    if (saveError) report('Could not persist the copied saves.');
+                    if (saveError) report('Could not persist the copied saves. Check available site storage.', true);
                     removeRunDependency('load-states');
                 });
                 return;
             }
         } catch (copyError) {
-            report('The previous saves could not be copied.');
+            report('The previous saves could not be copied. Check available site storage.', true);
         }
         removeRunDependency('load-states');
     });
@@ -65,7 +65,7 @@ let savingState = false;
 let pendingMessage = null;
 Module.persistGameState = function persistGameState(message = 'Game saved.') {
     if (!storageReady) {
-        report('Browser storage is unavailable. The save is only available in this tab.');
+        report('Browser storage is unavailable. The save is only available in this tab.', true);
         return;
     }
     if (savingState) {
@@ -75,12 +75,13 @@ Module.persistGameState = function persistGameState(message = 'Game saved.') {
     savingState = true;
     FS.syncfs(false, function (error) {
         savingState = false;
+        if (error) report('Could not persist the save. Check available site storage and save again.', true);
         if (pendingMessage !== null) {
             const next = pendingMessage;
             pendingMessage = null;
             persistGameState(next);
-        } else {
-            report(error ? 'Could not persist the save in browser storage.' : message);
+        } else if (!error) {
+            report(message);
         }
     });
 };

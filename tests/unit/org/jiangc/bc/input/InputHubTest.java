@@ -6,6 +6,21 @@ import static org.junit.Assert.*;
 import static org.jiangc.bc.input.InputHub.Button.*;
 
 public class InputHubTest {
+    @Test public void resumingRequiresHeldKeysReleasedAndARecenteredStick() {
+        InputHub h=new InputHub();
+        h.connect(1,"pro",ControllerProfile.SWITCH_PRO);
+        h.join(1);
+        InputHub.Controller controller=h.playerController(0);
+        h.key(1,96,A,true,false);
+        h.axes(1,0,-1,0,0,.25f);
+        h.clear();
+        assertFalse(controller.readyForResume());
+        h.key(1,96,A,false,false);
+        assertFalse(controller.readyForResume());
+        h.axes(1,0,0,0,0,.25f);
+        h.key(1,108,START,true,false);
+        assertTrue(controller.readyForResume());
+    }
     @Test public void inactiveInputNodesCannotFillTheSecondPlayerSlot(){
         for(boolean pairFirst:new boolean[]{true,false}){
             InputHub h=new InputHub();h.connect(9,"passive");

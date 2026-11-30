@@ -7,6 +7,14 @@ if (abi != 'arm64-v8a') {
 }
 def nativeDir = new File(tree, 'android-project/app/src/main/libs')
 def rom = file(providers.gradleProperty('cartridge').get())
+def platformJava = tasks.register('stagePlatformJava', Sync) {
+    from(new File(tree, 'android-project/app/src/main/java')) { include 'org/libsdl/app/**' }
+    from(rootProject.file('../../src')) {
+        include 'org/jiangc/bc/input/ControllerManager.java', 'org/jiangc/bc/input/ControllerProfile.java',
+                'org/jiangc/bc/input/InputHub.java'
+    }
+    into layout.buildDirectory.dir('generated/platform-java')
+}
 def validateRuntime = tasks.register('validateRuntime') {
     doLast {
         if (!rom.isFile()) throw new GradleException("Missing cartridge: " + rom)
@@ -69,17 +77,14 @@ android {
         ndk { abiFilters abi }
     }
     sourceSets.main {
-        java.srcDir new File(tree, 'android-project/app/src/main/java')
-        java.srcDir '../../src'
-        java.include 'org/libsdl/app/**', 'org/jiangc/bc/runtime/**',
-                'org/jiangc/bc/input/ControllerManager.java', 'org/jiangc/bc/input/ControllerProfile.java',
-                'org/jiangc/bc/input/InputHub.java'
+        java.srcDir layout.buildDirectory.dir('generated/platform-java')
         jniLibs.srcDir nativeDir
         assets.srcDir layout.buildDirectory.dir('generated/cartridge')
     }
 }
 
 tasks.configureEach { task ->
+    if (task.name == 'preBuild') task.dependsOn platformJava
     if (task.name.startsWith('merge') && task.name.endsWith('Assets')) {
         task.dependsOn stage
     }

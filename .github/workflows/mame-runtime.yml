@@ -225,6 +225,9 @@ jobs:
             done
             node tests/nes/browser-ending.cjs http://127.0.0.1:8765/ build/shared/game.lbl build/web-observations
             BATTLECITY_CAPTURE_DIR="$PWD/build/web-observations/screens" node tests/nes/browser-game.cjs http://127.0.0.1:8765/ build/shared/game.lbl
+            for engine in chromium webkit; do
+              node tests/nes/browser-game.cjs http://127.0.0.1:8765/ build/shared/game.lbl "$engine" interruptions
+            done
             exit "$clock_status"
           fi
       - name: Retain Web failure context for individual test retries

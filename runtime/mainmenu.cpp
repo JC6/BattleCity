@@ -3,6 +3,7 @@
 #include "menu-slot-emblem.h"
 #include "menu-picture-icons.h"
 #include "ui/mainmenu.h"
+#include "cartridge-session.h"
 #include "wallpaper-previews.h"
 #include "screen-preview.h"
 #include "fileio.h"
@@ -24,8 +25,43 @@ extern "C" void *SDL_GetAndroidJNIEnv();
 extern "C" void *SDL_GetAndroidActivity();
 #endif
 
-void battlecity_menu_visible(bool visible)
+#ifdef __ANDROID__
+static std::atomic<int> active_players{0};
+static std::atomic<bool> host_hold{false};
+extern "C" JNIEXPORT jint JNICALL Java_org_jiangc_bc_runtime_GameActivity_activePlayers(JNIEnv *, jclass)
 {
+    return active_players.load();
+}
+extern "C" JNIEXPORT void JNICALL Java_org_jiangc_bc_runtime_GameActivity_setHostHold(JNIEnv *, jclass, jboolean value)
+{
+    host_hold.store(value);
+}
+#endif
+
+void battlecity_present(running_machine &machine, bool visible)
+{
+    int players=0;
+#if BATTLECITY_SESSION
+    if (auto *share=machine.root_device().memshare("mainram")) {
+        auto ram=static_cast<uint8_t const *>(share->ptr());
+        // TITLE and attract mode run unattended. Construction uses P1 even
+        // when the previous game was a two-player session.
+        if (!ram[cartridge_demo] && ram[cartridge_mode]>0 && ram[cartridge_mode]<=8)
+            players=ram[cartridge_mode]==2 ? 1 : std::clamp<int>(ram[cartridge_players],1,2);
+    }
+#endif
+#if defined(__ANDROID__)
+    active_players.store(players, std::memory_order_relaxed);
+    static bool paused_by_host=false;
+    if (host_hold.load()) {
+        if (!machine.paused()) { machine.pause(); paused_by_host=true; }
+    } else if (paused_by_host) {
+        machine.resume();
+        paused_by_host=false;
+    }
+#elif defined(__EMSCRIPTEN__)
+    EM_ASM({ Module.activePlayers=$0; }, players);
+#endif
     static bool previous=false;
     if (previous==visible) return;
     previous=visible;
@@ -176,7 +212,8 @@ void button(mame_ui_manager &ui,render_target &t,std::string_view text,float x,f
     if (focused) brackets(c,x,y,w,.061f);
 }
 
-void footer(mame_ui_manager &ui,render_target &t,bool slots=false, bool settings_help=false)
+enum class footer_actions { navigate, lock, unlock, cancel, unlock_only };
+void footer(mame_ui_manager &ui,render_target &t,footer_actions actions=footer_actions::navigate, bool settings_help=false)
 {
     auto &c=*t.ui_container();
     if (settings_help) {
@@ -188,15 +225,20 @@ void footer(mame_ui_manager &ui,render_target &t,bool slots=false, bool settings
                 text_layout::text_justify::LEFT,text_layout::word_wrapping::TRUNCATE,
                 mame_ui_manager::NORMAL,rgb_t::white(),rgb_t::transparent(),nullptr,nullptr,.047f);
     }
-    const float width=slots ? .58f : .51f;
+    bool const toggle=actions==footer_actions::lock || actions==footer_actions::unlock || actions==footer_actions::unlock_only;
+    const float width=toggle ? .61f : .51f;
     chamfer(c,-.037f,.933f,width+.037f,.100f,.034f,rgb_t(200,0,17));
     chamfer(c,-.044f,.940f,width+.035f,.095f,.029f,rgb_t::black());
 #ifdef __ANDROID__
-    std::string text="D-pad  Move    A  Confirm    B  Cancel";
-    if (slots) text+="    X  Lock";
+    std::string text="D-pad  Move    ";
+    if (actions!=footer_actions::cancel && actions!=footer_actions::unlock_only) text+="A  Confirm    ";
+    text+="B  Cancel";
+    if (toggle) text+=actions==footer_actions::lock ? "    X  Lock" : "    X  Unlock";
 #else
-    std::string text="Arrows  Move    Enter  Confirm    Backspace  Cancel";
-    if (slots) text+="    Del  Lock";
+    std::string text="Arrows  Move    ";
+    if (actions!=footer_actions::cancel && actions!=footer_actions::unlock_only) text+="Enter  Confirm    ";
+    text+="Backspace  Cancel";
+    if (toggle) text+=actions==footer_actions::lock ? "    Del  Lock" : "    Del  Unlock";
 #endif
     label(ui,t,text,.006f,.945f,width-.035f,.031f);
 }
@@ -252,18 +294,27 @@ public:
             }
         }
     }
-    bool occupied(unsigned i) const { return !m_cards[i].date.empty(); }
+    bool occupied(unsigned i) const { return i<m_cards.size() && !m_cards[i].date.empty(); }
     bool locked(unsigned i) const { return m_cards[i].locked; }
     void toggle_lock(unsigned i)
     {
-        auto &card=m_cards[i];
         if (!occupied(i)) return;
+        auto &card=m_cards[i];
         auto const path=card.path+".lock";
+        bool failed;
         if (card.locked) {
-            if (std::remove(path.c_str())) return;
+            failed=std::remove(path.c_str())!=0;
         } else {
             emu_file file(OPEN_FLAG_WRITE | OPEN_FLAG_CREATE);
-            if (file.open(path)) return;
+            failed=bool(file.open(path));
+        }
+        if (failed) {
+#ifdef __EMSCRIPTEN__
+            EM_ASM({ report("Could not change slot protection. Check site storage and retry.", true); });
+#else
+            m_machine.popmessage("Could not change slot protection.");
+#endif
+            return;
         }
         card.locked=!card.locked;
 #ifdef __EMSCRIPTEN__
@@ -377,7 +428,7 @@ private:
 };
 
 void system_screen(mame_ui_manager &ui,render_target &t,battle_slots const &cards,
-                   uintptr_t active,int slot=-1)
+                   uintptr_t active,int slot=-1,footer_actions actions=footer_actions::navigate)
 {
     header(ui,t,"System Menu");
     button(ui,t,"Save",.389f,.164f,.222f,active==save);
@@ -386,7 +437,7 @@ void system_screen(mame_ui_manager &ui,render_target &t,battle_slots const &card
     button(ui,t,"Settings",.262f,.702f,.221f,active==settings);
     button(ui,t,"Game Reset",.518f,.702f,.221f,active==reset_game);
     button(ui,t,"Return to Main Menu",.360f,.792f,.280f,active==resume);
-    footer(ui,t,true);
+    footer(ui,t,actions);
 }
 
 class confirmation_menu : public choice_menu
@@ -460,7 +511,11 @@ private:
     void horizontally(int delta) override { set_selected_index((selected_index()+delta+4)%4); }
     void draw(uint32_t) override
     {
-        system_screen(ui(),target(),cards,saving ? save : load,selected_index());
+        int const index=selected_index();
+        auto actions=saving ? footer_actions::navigate : footer_actions::cancel;
+        if (cards.occupied(index))
+            actions=cards.locked(index) ? (saving ? footer_actions::unlock_only : footer_actions::unlock) : footer_actions::lock;
+        system_screen(ui(),target(),cards,saving ? save : load,index,actions);
     }
     void choose(uintptr_t slot) override
     {
@@ -614,7 +669,7 @@ private:
             }
         }
         button(ui(),target(),"Return to Settings",.369f,.770f,.262f,selected_index()==(wallpaper ? 4 : 6));
-        footer(ui(),target(),false,true);
+        footer(ui(),target(),footer_actions::navigate,true);
     }
 };
 
@@ -699,7 +754,7 @@ private:
     void draw(uint32_t) override
     {
         header(ui(),target(),"Controller Settings");
-        footer(ui(),target(),false,true);
+        footer(ui(),target(),footer_actions::navigate,true);
 #ifdef __ANDROID__
         char const *const keys[]={"Player 1 and Player 2 use separate gamepads",
             "D-pad  Move       A / B  Fire","Select  Choose mode       Start  Start / Pause",
@@ -778,7 +833,7 @@ private:
             label(ui(),target(),items[i],x,.499f,.18f,.032f);
         }
         button(ui(),target(),"Return to Menu",.367f,.691f,.266f,selected_index()==4);
-        footer(ui(),target(),false,true);
+        footer(ui(),target(),footer_actions::navigate,true);
     }
 };
 } // anonymous namespace

@@ -197,3 +197,45 @@
  		{ "hwblit",  1, 0, 1, 1, DRAW2_SCALEMODE_LINEAR,  0,                    nullptr },
  		{ "hwbest",  1, 0, 1, 1, DRAW2_SCALEMODE_BEST,    0,                    nullptr },
  		/* SDL1.2 uses interpolation as well */
+--- a/src/emu/rendersw.hxx
++++ b/src/emu/rendersw.hxx
+@@ -628,20 +628,16 @@
+ 		else if (!is_transparent(prim.color.a))
+ 		{
+ 			// alpha and/or coloring case
+-			u32 const rmask = dest_rgb_to_pixel(0xff,0x00,0x00);
+-			u32 const gmask = dest_rgb_to_pixel(0x00,0xff,0x00);
+-			u32 const bmask = dest_rgb_to_pixel(0x00,0x00,0xff);
+-
+ 			// clamp R,G,B and inverse A to 0-256 range
+ 			u32 r = u32(std::clamp(256.0f * prim.color.r * prim.color.a, 0.0f, 255.0f));
+ 			u32 g = u32(std::clamp(256.0f * prim.color.g * prim.color.a, 0.0f, 255.0f));
+ 			u32 b = u32(std::clamp(256.0f * prim.color.b * prim.color.a, 0.0f, 255.0f));
+ 			u32 const inva = u32(std::clamp(256.0f * (1.0f - prim.color.a), 0.0f, 256.0f));
+ 
+-			// pre-shift the RGBA pieces
+-			r = dest_rgb_to_pixel(r, 0, 0) << 8;
+-			g = dest_rgb_to_pixel(0, g, 0) << 8;
+-			b = dest_rgb_to_pixel(0, 0, b) << 8;
++			// Blend unpacked channels so the high byte survives a 32-bit surface.
++			r = (r >> SrcShiftR) << 8;
++			g = (g >> SrcShiftG) << 8;
++			b = (b >> SrcShiftB) << 8;
+ 
+ 			// loop over rows
+ 			for (s32 y = starty; y < endy; y++)
+@@ -652,10 +648,10 @@
+ 				for (s32 x = startx; x < endx; x++)
+ 				{
+ 					u32 dpix = NoDestRead ? 0 : *dest;
+-					u32 dr = (r + ((dpix & rmask) * inva)) & (rmask << 8);
+-					u32 dg = (g + ((dpix & gmask) * inva)) & (gmask << 8);
+-					u32 db = (b + ((dpix & bmask) * inva)) & (bmask << 8);
+-					*dest++ = (dr | dg | db) >> 8;
++					u32 const dr = (r + dest_r(dpix) * inva) >> 8;
++					u32 const dg = (g + dest_g(dpix) * inva) >> 8;
++					u32 const db = (b + dest_b(dpix) * inva) >> 8;
++					*dest++ = dest_assemble_rgb(dr, dg, db);
+ 				}
+ 			}
+ 		}
