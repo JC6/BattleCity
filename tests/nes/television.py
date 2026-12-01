@@ -80,9 +80,9 @@ class Pad:
         self.event(3, 17, y)
 
     def tap_hat(self, axis, value):
-        # Host adb acknowledgments can take long enough to trigger UI repeat.
+        # Give the 1080p software menu time to sample the hat, below its 300 ms initial repeat.
         self.event(3, axis, value)
-        self.send({'command':'delay','duration':120})
+        self.send({'command':'delay','duration':200})
         self.event(3, axis, 0)
         presented(5)
 
@@ -164,6 +164,13 @@ def open_system_menu(pad):
 def presented(count):
     first = check(lambda s: True, 'display frame')['frame']
     check(lambda s: s['frame'] >= first + count, 'controller sampling')
+
+
+def wall_per_game_second(duration_us, description):
+    first = check(lambda s: True, description)['emu_us']
+    started = time.monotonic()
+    last = check(lambda s: s['emu_us'] >= first + duration_us, description)['emu_us']
+    return (time.monotonic() - started) / ((last - first) / 1_000_000)
 
 
 def wait_gamepad_change(pid, action):
@@ -341,6 +348,19 @@ def record_endings(labels, directory, results, write_private, routes=('neutral',
         (out/'game.wav').write_bytes(wait(finished_wav, bool, 'closed TV WAV '+route))
 
 
+def full_component(component):
+    package, _, activity = component.partition('/')
+    return f'{package}/{package}{activity}' if activity.startswith('.') else component
+
+
+def focused_window():
+    displays = adb('shell', 'dumpsys', 'window', 'displays').decode(errors='replace')
+    window = next((line.split('mCurrentFocus=', 1)[1].strip()
+                   for line in displays.splitlines() if 'mCurrentFocus=' in line), 'unknown')
+    match = re.fullmatch(r'Window\{\S+ u\d+ ([\w.$]+/[\w.$]+)\}', window)
+    return full_component(match[1]) if match else window
+
+
 def launch():
     private('rm','-f','files/tv-observation')
     start_fixture()
@@ -350,8 +370,7 @@ def launch():
         row=state()
         if row or time.monotonic()-launched<3:
             return row
-        focus=adb('shell','dumpsys','window','displays').decode(errors='replace')
-        current=next((line for line in focus.splitlines() if 'mCurrentFocus=' in line),'')
+        current=focused_window()
         if 'com.google.android.tvlauncher' in current and 'ShowDialogsActivity' in current and adb('shell','pidof',PACKAGE,check=False).strip():
             print('Dismissed Google TV launcher promotion during cold start',flush=True)
             adb('shell','input','keyevent','KEYCODE_BACK')
@@ -364,6 +383,34 @@ def launch():
 def start_fixture():
     adb('shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN',
         '-c', 'android.intent.category.LEANBACK_LAUNCHER', '-n', PACKAGE+'/.GameActivity')
+
+
+def return_from_home():
+    def game_pid():
+        return adb('shell', 'pidof', '-s', PACKAGE, check=False).decode().strip()
+
+    home = adb('shell', 'cmd', 'package', 'resolve-activity', '--brief', '-a',
+               'android.intent.action.MAIN', '-c', 'android.intent.category.HOME').decode().splitlines()
+    if not home or not re.fullmatch(r'[\w.]+/[\w.$]+', home[-1].strip()):
+        raise RuntimeError(f'Could not resolve the TV Home activity: {home}')
+    launcher = full_component(home[-1].strip())
+    game = full_component(PACKAGE+'/.GameActivity')
+    pid = game_pid()
+    if not pid:
+        raise RuntimeError(f'Game is not running before Home, focus={focused_window()}')
+
+    # HOME injection can return before the launcher takes the foreground.
+    try:
+        adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
+        wait(focused_window, lambda current: current == launcher, 'TV Home gaining focus')
+        start_fixture()
+        wait(focused_window, lambda current: current == game, 'GameActivity regaining focus')
+        if game_pid() != pid:
+            raise RuntimeError('foreground return restarted SDL')
+        presented(6)
+    except (RuntimeError, subprocess.SubprocessError) as error:
+        raise RuntimeError(f'Home round trip: {error}; focus={focused_window()}, '
+                           f'original PID={pid}, current PID={game_pid()}') from error
 
 
 def render_fixture(labels, directory, tick, freeze=False, scene=None, before_pause=False):
@@ -538,8 +585,7 @@ def record_render(results, labels, directory, write_private, scenes_only=False, 
                 return stamp
             # The API 34 launcher can asynchronously open its first-run store
             # dialog over a newly resumed game. Recover only that known window.
-            focus = adb('shell','dumpsys','window','displays').decode(errors='replace')
-            current = next((line for line in focus.splitlines() if 'mCurrentFocus=' in line),'')
+            current = focused_window()
             if 'com.google.android.tvlauncher/' in current and time.monotonic()-last_launch>2:
                 if 'ShowDialogsActivity' in current:
                     adb('shell','input','keyevent','KEYCODE_BACK')
@@ -978,9 +1024,7 @@ def run(apk, labels, results, suite, previous=None, formal=False):
                 one.tap(SELECT)
                 one.tap(START)
                 check(lambda s:s['mode']==2,'Construction editor')
-                adb('shell','input','keyevent','KEYCODE_HOME')
-                adb('shell','am','start','-W','-n',PACKAGE+'/.GameActivity')
-                presented(6)
+                return_from_home()
                 frozen=state()
                 one.tap(SOUTH)
                 assert state()['emu_us']==frozen['emu_us'], 'paint resumed the editor'
@@ -992,7 +1036,7 @@ def run(apk, labels, results, suite, previous=None, formal=False):
             check(lambda s:s['mode']==6,'solo stage selection')
             one.tap(START)
             check(lambda s:s['mode']==1 and s['players']==1,'solo battlefield')
-            settled=check(lambda s:s['y1']==192,'solo spawn')
+            check(lambda s:s['y1']==192,'solo spawn')
             if not previous:
                 two.tap(SOUTH)
                 pid=adb('shell','pidof','-s',PACKAGE).decode().strip()
@@ -1001,10 +1045,7 @@ def run(apk, labels, results, suite, previous=None, formal=False):
                 after=state()['emu_us']
                 check(lambda s:s['emu_us']>after+100000,'unused P2 disconnect left solo play running')
                 pads[1]=two=Pad(2,events)
-            sampled_at=time.monotonic()
-            history=check(lambda s:s['frame']>=settled['frame']+150,'rewind history')
-            game_seconds=(history['emu_us']-settled['emu_us'])/1_000_000
-            pulse_ms=max(90,round(150*(time.monotonic()-sampled_at)/game_seconds))
+            pulse_ms = max(90, round(150 * wall_per_game_second(2_500_000, 'rewind history')))
             one.direction(-1)
             advanced=check(lambda s:s['y1']<=152,'travel before rewind')
             one.direction(0)
@@ -1127,11 +1168,7 @@ def run(apk, labels, results, suite, previous=None, formal=False):
             # Switch away from a paused field so the exact positions must survive.
             one.tap(START)
             background=check(lambda s:s['mode']==5 and s['players']==2,'pause before Home')
-            adb('shell','input','keyevent','KEYCODE_HOME')
-            adb('shell','am','start','-W','-a','android.intent.action.MAIN',
-                '-c','android.intent.category.LEANBACK_LAUNCHER','-n',PACKAGE+'/.GameActivity')
-            assert adb('shell','pidof','-s',PACKAGE).decode().strip()==pid, 'foreground return restarted SDL'
-            presented(6)
+            return_from_home()
             frozen=state()
             presented(8)
             assert state()['emu_us']==frozen['emu_us'], 'foreground return advanced native pause'

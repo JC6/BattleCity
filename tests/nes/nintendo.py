@@ -70,12 +70,10 @@ def exercise(results):
                 pro.tap(tv.SELECT)
                 tv.check(lambda s: s['selection'] == 1, 'minus selected two players')
             primary.tap(tv.START)
-            first = tv.check(lambda s: s['mode'] == 6, case + ' plus entered stage selection')
-            # Stage selection repeats after eight game frames. Queue a two-frame tap
-            # on the device so host adb round trips cannot turn it into a hold.
-            started = time.monotonic()
-            last = tv.check(lambda s: s['frame'] >= first['frame'] + 18, 'stage input cadence')
-            tap_ms = max(35, round(2000 * (time.monotonic() - started) / (last['frame'] - first['frame'])))
+            tv.check(lambda s: s['mode'] == 6, case + ' plus entered stage selection')
+            # Allow four game frames for Android to deliver the edge under ARM translation.
+            # Release on the device before the cartridge's eight-frame repeat.
+            tap_ms = max(35, round(1000 * (4 / 60) * tv.wall_per_game_second(300_000, 'stage input cadence')))
             for button, stage in ((0x131, 1), (0x130, 0)):  # printed A advances, B returns
                 primary.event(1, button, 1)
                 primary.send({'command': 'delay', 'duration': tap_ms})
