@@ -74,7 +74,7 @@ enum { STAGE_LIVE, STAGE_WON, STAGE_LOST };
 static u8 ending, ruined, tally_row, counted[2], totals[2], tally_frame;
 static void game_over_page(void);
 static void finish_loss_tally(void);
-static void finish_custom_game(void);
+static void draw_game_over(void);
 u8 rng, rng_index, combat_frame, clock_high;
 #pragma bss-name (push,"ZEROPAGE")
 static u8 sprite_phase;
@@ -615,18 +615,21 @@ static void tally(void) {
 #pragma code-name(push, "ENDING")
 static void finish_loss_tally(void) {
   wait_frame(); wait_frame(); wait_frame();
-  finish_custom_game();
-}
-#pragma code-name(pop)
-/* Append the cleanup after the old pose code. A suspended frame can resume at
-   any of the original waits, including the tail jump into GAME OVER. */
-#pragma code-name(push, "CLEANUP")
-static void finish_custom_game(void) {
-  custom = 0;
   game_over_page();
 }
 #pragma code-name(pop)
+/* Start GAME OVER with the Construction reset. Both routines retain their
+   addresses for suspended games. The clear and tail jump cost nine cycles.
+   BIT zp makes that twelve, two full iterations of wait_frame's polling
+   loop, so the next vblank and the sound register writes stay in phase. */
+#pragma code-name(push, "CLEANUP")
 static void game_over_page(void) {
+  custom = 0;
+  __asm__("bit $00");
+  draw_game_over();
+}
+#pragma code-name(pop)
+static void draw_game_over(void) {
   begin_screen();
   mode = GAME_OVER_PAGE;
   brick_word(8, 9, large_letters + WORD_GAME, 16, 16);
