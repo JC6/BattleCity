@@ -212,8 +212,6 @@ def build(run, research, output, commit, default, scenes_run):
         html.append('<p>上一版原始分辨率纹理在 Zoom 和 Full Screen 模式的差异作了逐行复查。</p>'+
                     table(('旧版场景','涉及的 NES 行数','有差异的中心','通道差大于 8','在下方一至两个输出像素内匹配'),
                           [(case_names[k],v['affectedRows'],v['centers'],v['strong'],v['downMatch']) for k,v in sample.items()]))
-        if (tv/'upgrade.json').is_file():
-            html.append('<p>上一版保存的双人进度、缩略图与锁定标记在覆盖安装后已通过恢复验收。</p>')
     browser_rows = []
     for engine in ('chromium','webkit'):
         for cadence in ('native','60','120'):

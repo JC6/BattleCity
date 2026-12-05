@@ -110,7 +110,7 @@ The first boot records ordinary battle and explosion loads on SDL, SurfaceContro
 
 The single-window EGL candidate uploads the native RGB565 raster into an integer texture. A shader uses MAME’s 16.16 coordinates and channel expansion to update a retained intermediate image. The final sampling pass uses a vertex buffer for the six quad corners. The final normalized linear sample is retained in a window-sized RGBA8 framebuffer. The renderer pads each changed rectangle by one texel, flips it into window coordinates and uses a same-size native blit on every frame. The measurement APK can hold a prepared frame, upload input independently, bypass the final sampler or request a different swap interval. Each profiling mode records sequential NES frame IDs and Android presentation evidence.
 
-The candidate requires a one-to-one association between sequential NES frames and display timestamps. The probe checks native `EGL_DISPLAY_PRESENT_TIME_ANDROID` or a single SurfaceView's SurfaceFlinger `PRESENT_FENCE` events. Missing identifiers and incomplete time series are reported as unverified. If the probe and controls pass, two fresh AVDs each measure three 30-second windows and eight picture cases. Every window must meet the 99%–101% game and PCM limits. The previous release used by the save upgrade check is selected by `previous_tv_run`. [Perfetto graphics frame events](https://github.com/google/perfetto/blob/main/protos/perfetto/trace/android/graphics_frame_event.proto)
+The candidate requires a one-to-one association between sequential NES frames and display timestamps. The probe checks native `EGL_DISPLAY_PRESENT_TIME_ANDROID` or a single SurfaceView's SurfaceFlinger `PRESENT_FENCE` events. Missing identifiers and incomplete time series are reported as unverified. If the probe and controls pass, two fresh AVDs each measure three 30-second windows and eight picture cases. Every window must meet the 99%–101% game and PCM limits. [Perfetto graphics frame events](https://github.com/google/perfetto/blob/main/protos/perfetto/trace/android/graphics_frame_event.proto)
 
 The lightweight run creates an app-private measurement file, warms up for ten emulated seconds, and appends one JSON row per 30-second window. It counts vblanks, successful window-buffer or SDL submissions, and PCM frames handed to the first system sound sink. The system trace is taken after the third window, while the same process is in the foreground. The detailed `timing` suite records WAV and RAM separately. A compositor timestamp measures Android presentation. Physical input-to-display latency requires a device measurement.
 
@@ -133,9 +133,9 @@ In the previous buffer-size experiment, with presentation bypassed, game and PCM
 
 The measurement ZIP contains the original and registered menu frames, the eight sampling times, old and new screenshots at both resolutions, and repeat captures. Run `python3 methods/tv_slot_calibration.py RUN_DIRECTORY` from its extracted root to regenerate the 32 comparisons and their outline coordinates. Run `python3 methods/tv_presentation_cost.py RUN_DIRECTORY` to reconcile the 27 performance windows against their original frame maps and SurfaceFlinger traces.
 
-Use `tests/nes/tv_stage_analysis.py` with the held-out output directory and a JSON destination to locate the first divergent stage. The release selector compares all output pixels against a repeated software screenshot. The standalone report links the tested packages to their hashes, both browser upgrade jobs and the TV installation and controller checks.
+Use `tests/nes/tv_stage_analysis.py` with the held-out output directory and a JSON destination to locate the first divergent stage. The release selector compares all output pixels against a repeated software screenshot. The standalone report links the tested packages to their hashes, the browser controls and the TV installation and controller checks.
 
-Web and Android keep save files in cartridge-specific directories. A pair of hashes in the save compatibility table permits copying slots, thumbnails and lock files to the new directory when upgrading. The terminal-tally correction reuses all 220 named cartridge addresses and preserves the previous program everywhere except the two-byte jump operand and 12 formerly unused bytes. Browser and Android have separate upgrade tests because they use different storage systems.
+Web and Android store each cartridge's four slots, previews and locks under its SHA-256 digest.
 
 ### Reproducing the paired EGL swap comparison
 
@@ -151,8 +151,8 @@ before starting two formal cold boots.
 
 The BattleCity Web workflow downloads the previous Web observations and packages
 the comparison. To reproduce it locally, extract each current Actions artifact to
-a directory of its own name under `current/` and the previous `web-clock-and-endings`
-artifact under `previous/`. Python 3.11+ and FFmpeg are required.
+a directory of its own name under `current/` and the previous `web-clock-and-endings` and `tv-device-results`
+artifacts under `previous/`. Python 3.11+ and FFmpeg are required.
 
 ```sh
 python3 tools/package-switch-acceptance.py current previous delivery --identity "commit / run"
@@ -168,9 +168,8 @@ to check both the payloads and the signing certificate.
 The BattleCity Web workflow uses the same acceptance jobs on pull requests and
 master. Select `floor` (full-window clear versus cached blit) or `presentation`
 (plain versus damage-hinted swaps) with `tv_comparison`. The default is `floor`.
-`previous_tv_run` supplies the Android and Web packages used for upgrade tests
-(default 45915496575). `comparison_run` supplies the reference menu captures
-(default 45840031317). These must be runs with the corresponding artifacts.
+`comparison_run` supplies the reference menu captures
+(default 47316306613). These must be runs with the corresponding artifacts.
 The default report checks the retained Save focus without fetching the historical
 border experiment. Pages deployment on master follows acceptance.
 
@@ -179,10 +178,7 @@ independently of the emulator. Supply numeric `tested` and `previous` run IDs.
 Choose `menu_check=retained` for the released menu, `trial` to reproduce the
 archived rejected border comparison, or `experiment` to score a new candidate
 against the original improvement thresholds. Locally, use `--retained-menu` for
-the released menu. Optional `upgrade_from` replays WebKit on the exact ZIPs
-after checking their hashes against the original observations. The browser
-`upgrade` suite writes a protected co-op save in the previous package and
-restores it in the current package on the same origin. The current package's
+the released menu. The current package's
 `controls` suite independently checks battlefield colours and consecutive rewinds.
 A `validation/switch-report-<tested>-<previous>` branch triggers the same comparison.
 The report records the tested commit, even when the reporting tools have advanced.

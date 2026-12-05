@@ -35,10 +35,6 @@ def build(root,run,dest,commit,trial=None):
     assert gate==json.loads((tv/'release-gate.json').read_text())
     selected='原生窗口' if gate['default']=='dirty-tv' else 'SDL 软件渲染'
     rom=hashlib.sha256((dest/'game.nes').read_bytes()).hexdigest()
-    layout=json.loads((root/'rom-layout.json').read_text())
-    upgrade=json.loads((tv/'upgrade.json').read_text())
-    assert layout['current']==rom==upgrade['cartridge'] and upgrade['previousCartridge']==layout['previous']
-    assert upgrade['thumbnailPreserved'] and upgrade['lockPreserved']
     sections=['<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
         '<title>坦克大战 · 电视渲染与结算时序验收</title><style>body{font:16px/1.6 system-ui,sans-serif;max-width:1120px;margin:28px auto;padding:0 18px;color:#212529}h2{margin-top:2em}table{border-collapse:collapse;display:block;overflow:auto}td,th{padding:4px 9px;border:1px solid #bac0c5;text-align:right;white-space:nowrap}figure{margin:.7em 0}img{max-width:100%;height:auto}code,pre{overflow-wrap:anywhere;white-space:pre-wrap}.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}</style>',
         '<h1>坦克大战 · 电视渲染与结算时序验收</h1>',
@@ -99,7 +95,7 @@ def build(root,run,dest,commit,trial=None):
         sections.append(f'<a href="{link}">{sources[r["source"]]}</a> ')
     if (root/'reference-frames').exists():
         sections.append('<div class="pair">'+''.join(picture(f,'英文 Switch · '+f.stem) for f in sorted((root/'reference-frames').glob('*.png')))+'</div>')
-    sections.append('<h2>关卡、键盘和存档升级</h2>')
+    sections.append('<h2>关卡与键盘</h2>')
     native_log=(root/'native-controls-final.log').read_text().splitlines()
     assert all(f'campaign {name} neutral passed' in native_log for name in ('solo','coop'))
     stages=[r for f in sorted(run.glob('stage-replay-*/stages.csv')) for r in rows(f)]
@@ -115,25 +111,15 @@ def build(root,run,dest,commit,trial=None):
             series=[r for line in (web/f'{engine}-{cadence}.jsonl').read_text().splitlines() if 'lifecycle' not in (r:=json.loads(line))]
             assert len(series)==3 and all(abs(r['speed']-1)<=.01 and abs(r['audioSpeed']-1)<=.01 for r in series)
             web_clocks.extend(series)
-        assert 'passed previous-release save upgrade' in (run/f'upgrade-{engine}.log').read_text()
     sections.append(table(('浏览器','窗口数','游戏速度','音频速度'),[(engine,len(records),
         *(f"{min(r[k] for r in records)*100:.3f}%–{max(r[k] for r in records)*100:.3f}%" for k in ('speed','audioSpeed')))
         for engine in ('chromium','webkit') if (records:=[r for r in web_clocks if r['engine']==engine])]))
-    recheck_file=run/'web-upgrade-recheck.json'
-    recheck=json.loads(recheck_file.read_text()) if recheck_file.is_file() else None
-    if recheck:
-        assert recheck['packageRun']==run.name and recheck['digests']['cartridge/game.nes']==rom
-        assert recheck['digests']['current/BattleCity-Web.zip']==hashlib.sha256((dest/'BattleCity-Web.zip').read_bytes()).hexdigest()
-        assert recheck['engines']==['chromium','webkit']
-        sections.append(f'<p>首个运行的最后一项 WebKit 旧存档升级超时。两个浏览器分别在独立运行机上重测相同的旧版和新版 ZIP，校验包摘要、旧槽保留、恢复双人存档与玩家移动。'
-                        f'<a href="https://github.com/JC6/BattleCity/actions/runs/{recheck["run"]}">独立补测与原始记录</a></p>')
     endings=[]
     for route in ('neutral','record','skip-over'):
         w=timeline(web/('web-'+route));t=timeline(tv/'timing'/('tv-'+route))
         assert w[:-1]==t[:-1],route
         endings.append((route,w[1],w[2],w[4],w[6]))
     sections.append(table(('终局输入','进入结算帧','第一条乐曲指令帧','字样持续帧','返回标题帧'),endings))
-    sections.append(f'<p>新卡带保留上一版的 {layout["preservedNamedSymbols"]} 个命名地址、CHR 和中断向量。两端分别从真实旧版创建双人存档，用新版加载、恢复移动，并检查旧槽、新槽、预览和锁。Web 在同源下使用 IndexedDB，Android 使用应用私有目录。</p>')
     sections.append('<p>英文 Switch 的完整双人结局、无人操作演示、连续回退跨度及五个最高分大数字仍缺直接证据。'
                     '<a href="https://nc.bn-ent.net/title-lineup/title.php?tit=battle-city">官方双人说明</a> · <a href="https://nc.bn-ent.net/product/useful.php">官方回退与存档说明</a></p>')
     manifest=(dest/'SHA256SUMS').read_text()
@@ -160,14 +146,6 @@ def build(root,run,dest,commit,trial=None):
                     z.write(f,'actions/'+str(f.relative_to(run)))
         if trial and trial != run and (trial/'tv-device-results/prototype/clock.json').is_file():
             z.write(trial/'tv-device-results/prototype/clock.json','trial/'+trial.name+'/clock.json')
-        for name in ('upgrade-chromium.log','upgrade-webkit.log'):
-            z.write(run/name,'browser/'+name)
-        if recheck:
-            z.write(recheck_file,'browser/web-upgrade-recheck.json')
-            for engine in recheck['engines']:
-                folder=run.parent/recheck['run']/('upgrade-'+engine)
-                for name in (f'upgrade-{engine}.log','packages.sha256','artifact.json'):
-                    z.write(folder/name,'browser/actions/'+engine+'/'+name)
         for name in ('native_window_report.py','tv_release_gate.py','terminal_tally.py','terminal_av_sync.py','ending_calibration.py','ending_audio.py','switch_cues.py','runtime_report.py','television.py','tv-scenes.lua','tv-blast-load.lua','ending.lua'):
             z.write(Path(__file__).with_name(name),'scripts/'+name)
 

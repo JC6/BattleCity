@@ -15,7 +15,7 @@
 .export _wait_frame, _read_pads, _pads, _press, _terrain, _maps, _enemies, _enemy_groups
 .export _dirty_count, _dirty_high, _dirty_low, _dirty_tile
 .segment "HEADER"
-.byte $4e,$45,$53,$1a,2,1,0,0,0,0,0,0,0,0,0,0
+.byte $4e,$45,$53,$1a,2,2,$50,0,0,0,0,0,0,0,0,0
 .segment "ZEROPAGE"
 .exportzp _probe_shot, _empty_spawn_bytes, _respawn_slot, _tally_armor
 .exportzp _title_scroll
@@ -62,7 +62,7 @@ reset:
     txs
     inx
     stx $2000
-    stx $2001
+    jsr init_graphics
     stx $4010
     lda #$40
     sta $4017
@@ -95,7 +95,7 @@ reset:
     dex
     bpl :--
     jsr audio_init
-    lda #$88
+    lda #$a8
     sta $2000
     jmp _main
 nmi:
@@ -169,13 +169,23 @@ flush_curtain:
 ; released space and pin flush_finished so later timing-sensitive code stays put.
 shutter_space:
 pose_tiles:
-    ; Up/right/down/left. Bit 7 selects the first-upgrade quadrant remap.
-    .byte 16,4,0,20,$90,$94,$90,$94
-    .repeat 6,k
-        .byte 16*(k+2),16*(k+2)+4,16*(k+2),16*(k+2)+4
-    .endrepeat
+    .incbin "poses.bin"
     .assert >pose_tiles = >(pose_tiles+31), lderror, "pose lookup crosses a page"
-grade_one_tiles: .incbin "grade-one.bin"
+column_offset: .byte 0,$80,0,$80
+init_graphics:
+    stx $2001
+    lda #0
+    sta $5101                 ; 8 KiB CHR banks
+    sta $512b                 ; background bank 0
+    lda #1
+    sta $5127                 ; sprite bank 1
+    lda #$50
+    sta $5105                 ; horizontal nametable mirroring
+    ; Match the original seven-cycle vblank polling phase.
+    .repeat 4
+        nop
+    .endrepeat
+    rts
 flush_bottom:
     lda bottom_hi,x
     sta $2006
@@ -214,7 +224,7 @@ flush_finished:
     lda #0
     sta _curtain_pair
 flush_done:
-    lda #$88
+    lda #$a8
     ldx _title_scroll
     beq :+
     ora #2
@@ -716,9 +726,9 @@ _remember_end_shots:
     rts
 blast_sprite:
     .byte 0,0,0,0,0,0,$fb,$fb,$fb,$ef,$ef,$ef,$df,$df,$df,$fb,$fb,$fb,$f7,$f7,$f7,$f3,$f3,$f3
-shell_tile: .byte 184,254,255,254
+shell_tile: .byte 0,2,4,2
 shell_attr: .byte 2,2,2,$42
-impact_tile: .byte 188,188,188,187,187,187,186,186,186
+impact_tile: .byte 55,55,55,53,53,53,6,6,6
 .import _actor_slot, _freeze, _advance_effect, _drive_player, _enemy
 .export _move_actors
 ; The six enemy slots and two player slots share one descending update order.
@@ -1777,7 +1787,7 @@ _resolve_shots:
 @done:
     rts
 
-; Four NES sprites per tank. The two tread frames occupy adjacent 16-tile banks.
+; Each tank uses two 8x16 columns. Reserve the existing four OAM slots for timing.
 _draw_tank:
     tax
     ldy tank_offsets,x
@@ -1800,12 +1810,12 @@ _draw_tank:
     lda _tanks+5,y
     cmp #4
     bne :+
-    lda #152
+    lda #160
     bne @effect
 :   asl
     asl
     clc
-    adc #234
+    adc #170
     bne @effect
 @blast:
     cmp #42
@@ -1813,9 +1823,9 @@ _draw_tank:
     cmp #48
     bcs @small
     cmp #45
-    lda #202
+    lda #138
     bcc :+
-    lda #218
+    lda #154
 :   sta tank_tile
     lda #3
     sta tank_attr
@@ -1850,7 +1860,7 @@ _draw_tank:
 @small:
     and #4
     clc
-    adc #152
+    adc #160
     bne @effect
 @living:
     cmp #1
@@ -1938,7 +1948,7 @@ _draw_tank:
     and #2
     asl
     clc
-    adc #176
+    adc #184
     sta tank_tile
     lda #2
     sta tank_attr
@@ -1957,13 +1967,13 @@ _draw_bonus:
     sta tank_attr
     lda _bonus_points
     beq :+
-    lda #250
+    lda #186
     bne @tile
 :   lda _bonus
     asl
     asl
     clc
-    adc #124
+    adc #132
 @tile:
     sta tank_tile
     jmp draw_quad
@@ -2032,7 +2042,7 @@ draw_quad:
     ldx _used_sprites
     jmp @solid
 @partial:
-    jmp @individual
+    bcs @individual     ; both the edge and foliage comparisons leave carry set
 @solid:
     lda tank_attr
     ora flip
@@ -2054,7 +2064,7 @@ draw_quad:
     sta $0200,x
     sta $0204,x
     clc
-    adc #8
+    lda #$ff
     sta $0208,x
     sta $020c,x
     lda tank_tile
@@ -2064,7 +2074,7 @@ draw_quad:
       sta $0201+i*4,x
       .if i < 3
         clc
-        adc #1
+        eor #$80
       .endif
     .endrepeat
     jmp @committed
@@ -2073,7 +2083,7 @@ draw_quad:
       sta $020d-i*4,x
       .if i < 3
         clc
-        adc #1
+        eor #$80
       .endif
     .endrepeat
 @committed:
@@ -2098,18 +2108,17 @@ draw_quad:
     sta px
     adc #16
     sta $0203,x
-    lda quadrant_y,y
-    clc
-    adc tank_y
+    lda tank_y
     sta py
+    clc
     adc #15
+    ora hidden_half,y
     sta $0200,x
-    tya
+    lda column_offset,y
     bit flip
     bpl :+
-    eor #3
-:   clc
-    adc tank_tile
+    eor #$80
+:   eor tank_tile
     sta $0201,x
     lda _has_trees
     beq @front
@@ -2220,13 +2229,13 @@ player_shots: .byte 0,4,32,36
 target_order: .byte 0,1,2,3,4,5,6,7,0,1
 tank_offsets: .byte 0,13,26,39,52,65,78,91
 quadrant_x: .byte 0,8,0,8
-quadrant_y: .byte 0,0,8,8
+hidden_half: .byte 0,0,$ff,$ff
 spawn_tiles:
 .repeat 28,i
     .if ((27-i) .mod 14) < 7
-      .byte 160+((7-((27-i) .mod 14))/2)*4
+      .byte 168+((7-((27-i) .mod 14))/2)*4
     .else
-      .byte 160+((((27-i) .mod 14)-7)/2)*4
+      .byte 168+((((27-i) .mod 14)-7)/2)*4
     .endif
 .endrepeat
 row_hi: .repeat 16,i
@@ -2345,8 +2354,7 @@ demo_parts:
     .byte $00,$00,$00,$d2,$1e,$e8,$4d,$a0,$05,$a0,$05,$00,$00
 
 .segment "POSES"
-; draw_quad clips at the OAM limit and resolves foliage per quadrant. Remap
-; only the body entries it actually emitted, then render the shield normally.
+; Keep the measured first-upgrade cycle count before drawing its shield.
 draw_grade_one:
     and #$7f
     ora _tread,x
@@ -2369,7 +2377,7 @@ draw_grade_one:
     cpx _used_sprites
     bcs @done
     ldy $0201,x
-    lda grade_one_tiles-16,y
+    lda $0201,x   ; preserve the first-upgrade rendering cadence
     sta $0201,x
     txa
     adc #4      ; CPX fell through with carry clear

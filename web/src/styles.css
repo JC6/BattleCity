@@ -1,7 +1,0 @@
-* { box-sizing: border-box; }
-:root { color-scheme: dark; background: #000; }
-body { margin: 0; }
-.site-shell { min-width: 256px; min-height: max(240px, 100vh); display: grid; place-items: center; }
-.screen-wrap { position: relative; width: 256px; height: 240px; background: #000; }
-#game-canvas { position: absolute; inset: 0; }
-#game-canvas canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }

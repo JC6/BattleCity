@@ -7,9 +7,6 @@ on:
     branches: [master]
   workflow_dispatch:
     inputs:
-      previous_tv_run:
-        description: Actions run supplying the previous Android and Web packages
-        type: string
       comparison_run:
         description: Actions run supplying the reference menu captures
         type: string
@@ -33,7 +30,6 @@ jobs:
       actions: read
     uses: ./.github/workflows/mame-runtime.yml
     with:
-      previous_tv_run: ${{ inputs.previous_tv_run || '45915496575' }}
       tv_comparison: ${{ inputs.tv_comparison || 'floor' }}
 
   acceptance:
@@ -44,7 +40,7 @@ jobs:
     uses: ./.github/workflows/switch-acceptance.yml
     with:
       tested: ${{ format('{0}', github.run_id) }}
-      previous: ${{ inputs.comparison_run || '45840031317' }}
+      previous: ${{ inputs.comparison_run || '47316306613' }}
       menu_check: retained
 
   build:

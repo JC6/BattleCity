@@ -186,7 +186,7 @@ static void title_cursor(void) {
   u8 q;
   hide_sprites();
   for (q = 0; q < 4; q++)
-    sprite(48 + (q & 1) * 8, 116 + selection * 16 + (q >> 1) * 8, 4 + q, 0);
+    sprite(48 + (q & 1) * 8, 116 + selection * 16 + (q >> 1) * 8, 68 + q, 0);
 }
 /* Four tile rows per word. Digits share a forty-tile-wide strip. */
 static void brick_word(u8 x, u8 y, const u8 *tiles, u8 width, u8 stride) {
@@ -553,7 +553,7 @@ static void result(void) {
   }
   for (k=0;k<4;++k)
     for (q=0;q<4;++q)
-      sprite(104+(q&1)*8,76+k*24+(q>>1)*8,64+k*16+q,2);
+      sprite(104+(q&1)*8,76+k*24+(q>>1)*8,61+k*16+q,2);
   end_screen();
   tally_row=0;
   tally_frame=start+(players==2 ? 42 : 40);
@@ -1134,12 +1134,12 @@ static void play(void) {
     u8 distance=208-eliminated_timer;
     if (distance>48) distance=48;
     i=eliminated_side ? 168-distance : 8+distance;
-    notice(194,4,i,192); notice(198,4,i,200);
+    notice(85,4,i,192); notice(101,4,i,200);
     --eliminated_timer;
   }
   if (ending==STAGE_LOST && end_delay<=256) {
     u8 y=end_delay>129 ? end_delay-40 : 89;
-    notice(194,4,88,y); notice(198,4,88,y+8);
+    notice(85,4,88,y); notice(101,4,88,y+8);
   }
   if (!(combat_frame&31)) {
     enqueue(0x3f09,(combat_frame&32) ? 60 : 18);
@@ -1201,7 +1201,7 @@ static void edit(void) {
             attribute((cursor_x + 1) >> 1, (cursor_y + 1) >> 1));
   }
   hide_sprites();
-  sprite(cursor_x * 16, cursor_y * 16, 185, frame & 1);
+  sprite(cursor_x * 16, cursor_y * 16, 72, frame & 1);
 }
 void main(void) {
   u8 i;
@@ -1285,7 +1285,7 @@ void main(void) {
       break;
     case PAUSE:
       while (used_sprites>paused_sprites) { used_sprites-=4; OAM[used_sprites]=255; }
-      if ((frame-clock_origin)&16) notice(189,5,80,104);
+      if ((frame-clock_origin)&16) notice(196,5,80,104);
       if (press[0] & START) {
         mode = FIELD;
         audio_paused = 0;

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:,"><title>Battle City</title><style>
+<link rel="icon" href="game_icon.png" type="image/png"><title>Battle City</title><style>
 html,body{height:100%;margin:0;background:#000;color:white}main{height:100%;display:grid;place-items:center;background:#171613 url("battle_surround.jpg") center/100% 100% no-repeat}
 main[data-wallpaper="1"]{background-image:url("battle_stars.jpg")}main[data-wallpaper="2"]{background-image:url("battle_symbols.jpg")}main[data-wallpaper="3"]{background:#000}
 body{font:clamp(14px,2.2vh,22px) system-ui,sans-serif}
@@ -23,6 +23,7 @@ button:focus-visible{outline:2px solid #ffd04c;outline-offset:2px}
 #loading{background:#141519;padding:.35em .8em}
 </style><main><div id="display"><canvas width="320" height="240" hidden id="canvas" tabindex="0"></canvas><img id="title" alt="Battle City" src="title.png"></div><button id="start">Press Enter to start</button><span id="loading" role="status" hidden>Loading game…</span><div id="notice" hidden><output id="status"></output><button id="dismiss" hidden>Dismiss</button></div><div id="hold" role="status" hidden>Paused · Press Enter to resume</div></main>
 <script>
+if (/^zh(?:-|$)/i.test(navigator.language)) document.title = "坦克大战";
 const screenElement = document.querySelector("canvas");
 const statusElement = document.querySelector("output");
 const notice = document.getElementById("notice");
@@ -72,8 +73,6 @@ var Module = {
     return Number(surround.dataset.wallpaper || 0);
   },
   canvas: screenElement,
-  cartridgeId: "@CARTRIDGE_SHA256@",
-  compatibleSaveIds: "@SAVE_PREDECESSORS@",
   arguments: ["nes","-uifont","battlecity-regular","-nokeepaspect","-window","-nomaximize","-resolution0","320x240","-nothrottle","-nomouse","-cart","/game.nes","-video","soft","-sound","js","-ctrlrpath","/","-ctrlr","keyboard","-rewind",
               "-state_directory","/local/states/@CARTRIDGE_SHA256@","-cfg_directory","/local/cfg","-skip_gameinfo"],
   onAbort: () => startupError("The game could not start. Reload the page to retry.")

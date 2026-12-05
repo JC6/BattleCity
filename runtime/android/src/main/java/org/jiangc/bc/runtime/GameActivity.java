@@ -202,56 +202,6 @@ public final class GameActivity extends SDLActivity implements TvGamepads.Sessio
         return new String[] {"SDL3", "main"};
     }
 
-    private void copyCompatibleSlots(File root, String current) throws IOException {
-        java.util.Map<String, String> parents = new java.util.HashMap<>();
-        try (InputStream input = getAssets().open("save-compatibility.tsv")) {
-            String table = new String(input.readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII);
-            for (String line : table.split("\n")) {
-                String[] ids = line.split(" ");
-                if (ids.length == 2 && ids[0].matches("[0-9a-f]{64}") && ids[1].matches("[0-9a-f]{64}"))
-                    parents.put(ids[0], ids[1]);
-            }
-        }
-        java.nio.file.Path states = root.toPath().resolve("states");
-        java.nio.file.Path target = states.resolve(current);
-        if (Files.exists(target)) return;
-        String previous = current;
-        java.nio.file.Path source;
-        do {
-            previous = parents.remove(previous);
-            if (previous == null || previous.equals(current)) return;
-            source = states.resolve(previous).resolve("nes");
-        } while (!Files.isDirectory(source));
-        java.nio.file.Path temp = Files.createTempDirectory(states, ".upgrade-");
-        java.nio.file.Path saves = temp.resolve("nes");
-        Files.createDirectory(saves);
-        try {
-            boolean copied = false;
-            for (int slot = 1; slot <= 4; ++slot) {
-                String name = slot + ".sta";
-                if (!Files.isRegularFile(source.resolve(name))) continue;
-                for (String suffix : new String[]{"", ".png", ".lock"}) {
-                    java.nio.file.Path file = source.resolve(name + suffix);
-                    if (Files.isRegularFile(file)) {
-                        java.nio.file.Path copy = saves.resolve(name + suffix);
-                        Files.copy(file, copy);
-                        Files.setLastModifiedTime(copy, Files.getLastModifiedTime(file));
-                    }
-                }
-                copied = true;
-            }
-            if (copied) Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
-        } finally {
-            if (Files.isDirectory(saves)) {
-                try (java.nio.file.DirectoryStream<java.nio.file.Path> files = Files.newDirectoryStream(saves)) {
-                    for (java.nio.file.Path file : files) Files.delete(file);
-                }
-                Files.delete(saves);
-            }
-            Files.deleteIfExists(temp);
-        }
-    }
-
     @Override
     protected String[] getArguments() {
         File root = getFilesDir();
@@ -263,11 +213,6 @@ public final class GameActivity extends SDLActivity implements TvGamepads.Sessio
             Files.copy(stream, game.toPath(), StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException error) {
             throw new IllegalStateException("Cannot prepare the bundled cartridge", error);
-        }
-        try {
-            copyCompatibleSlots(root, cartridgeId);
-        } catch (IOException error) {
-            android.util.Log.e("BattleCity", "Could not copy the previous saves", error);
         }
         File defaults = new File(root, "runtime-defaults");
         File config = new File(defaults, "mame.ini");

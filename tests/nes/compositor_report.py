@@ -39,17 +39,7 @@ def build(root, run, dest, trials, previous=None):
     assert gate==recorded or (gate['default']==recorded['default']=='none' and {k:v for k,v in gate.items() if k!='windowReadbackPassed'}==recorded)
     identity=sha(dest/'game.nes')
     assert identity==sha(run/'cartridge/game.nes')
-    web=sha(dest/'BattleCity-Web.zip')
     old=previous or root.parent/'tv-native-window/ci/45426153747'
-    receipt_lines=(run/'upgrade-chromium/packages.sha256').read_text().splitlines()
-    assert receipt_lines==(run/'upgrade-webkit/packages.sha256').read_text().splitlines()
-    receipts={path:digest for digest,path in (l.split() for l in receipt_lines)}
-    assert receipts=={'previous/BattleCity-Web.zip':sha(old/'game-web/BattleCity-Web.zip'),
-                      'current/BattleCity-Web.zip':web,'cartridge/game.nes':identity}
-    for engine in ('chromium','webkit'):
-        assert 'passed previous-release save upgrade' in (run/f'upgrade-{engine}/upgrade-{engine}.log').read_text()
-    upgrade=read(tv/'upgrade.json')
-    assert upgrade['previousCartridge']==upgrade['cartridge']==identity and upgrade['thumbnailPreserved'] and upgrade['lockPreserved']
     stages=analyze(tv/'held-out')
     (run/'stages.json').write_text(json.dumps(stages,indent=2)+'\n')
     sections=['<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
@@ -402,7 +392,7 @@ def build(root, run, dest, trials, previous=None):
                 if folder!=run and len(rel.parts)>1:
                     if rel.parts[0]!='tv-device-results':continue
                     if len(rel.parts)>2 and rel.parts[1] not in ('prototype','pipeline','held-out','candidate-controls','render','scenes','second'):continue
-                if not f.is_file() or not (rel.parts[0] in ('tv-device-results','web-clock-and-endings','upgrade-chromium','upgrade-webkit','campaign-loop') or rel.parts[0].startswith('stage-replay-') or rel.parts[0] in ('menu-evidence','reference-review','live-readback') or (rel.parts[0]=='local-web' and f.suffix=='.log') or f.name in ('presentation-frames.csv','presentation-cost.csv','frame-boundaries.csv','build-retry.json','window-probe.json','window-benchmark.json','presentation-audit.csv','menu-sizes.csv','artifact-receipts.json','job-status.json','job-steps.json','gpu-shader.log','native-payloads.json','layer-geometry.json','stages.json','menu-regions.csv','commit.txt','run.txt','artifact.json')):continue
+                if not f.is_file() or not (rel.parts[0] in ('tv-device-results','web-clock-and-endings','campaign-loop') or rel.parts[0].startswith('stage-replay-') or rel.parts[0] in ('menu-evidence','reference-review','live-readback') or (rel.parts[0]=='local-web' and f.suffix=='.log') or f.name in ('presentation-frames.csv','presentation-cost.csv','frame-boundaries.csv','build-retry.json','window-probe.json','window-benchmark.json','presentation-audit.csv','menu-sizes.csv','artifact-receipts.json','job-status.json','job-steps.json','gpu-shader.log','native-payloads.json','layer-geometry.json','stages.json','menu-regions.csv','commit.txt','run.txt','artifact.json')):continue
                 if f.suffix not in ('.json','.csv','.png','.gz','.log','.txt','.jsonl','.sha256','.wav','.tsv','.jpg','.cpp','.sh'):continue
                 z.write(f,str(Path(folder.name)/rel))
         for f in [root/'tail-codec.csv',root/'audio-recheck/terminal-av-sync.csv',*sorted((root/'reference-frames').glob('*.png'))]:

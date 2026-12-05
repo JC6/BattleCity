@@ -1,8 +1,0 @@
-<resources>
-    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowFullscreen">true</item>
-        <item name="android:windowActionModeOverlay">true</item>
-        <item name="android:colorAccent">#FFCC22</item>
-        <item name="android:windowBackground">#000000</item>
-    </style>
-</resources>

@@ -1,7 +1,9 @@
 -- Exercise the production OAM writer and decode its four directional PPU tiles.
 local machine=manager.machine
 local cpu=machine.devices[":maincpu"].spaces.program
-local ppu=machine.devices[":ppu"].spaces.videoram
+-- Outside a PPU sprite fetch MMC5 can expose the background bank to the
+-- debugger. Decode the sprite bank selected at reset from the mounted cart.
+local chr=machine.memory.regions[":nes_slot:cart:chr_rom"]
 local labels={}
 for line in io.lines(assert(os.getenv("BATTLECITY_LABELS"))) do
     local address,name=line:match("^al (%x+) %._([%w_]+)$")
@@ -32,10 +34,11 @@ shell_oam=cpu:install_write_tap(0x200,0x20f,"rendered shell",function(address,ti
     local top=cpu:read_u8(address-1)+1-97
     assert((attr&3)==2,"shell palette")
     local count=0
-    for y=0,7 do
-        local sy=(attr&128)~=0 and 7-y or y
-        local low=ppu:read_u8(0x1000+16*tile+sy)
-        local high=ppu:read_u8(0x1000+16*tile+sy+8)
+    for y=0,15 do
+        local sy=(attr&128)~=0 and 15-y or y
+        local address=(tile&1)*0x1000+16*(tile&254)+16*(sy//8)+(sy%8)
+        local low=chr:read_u8(8192+address)
+        local high=chr:read_u8(8192+address+8)
         for x=0,7 do
             local bit=(attr&64)~=0 and x or 7-x
             local color=((low>>bit)&1)+2*((high>>bit)&1)

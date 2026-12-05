@@ -2,9 +2,6 @@ name: Battle City NES runtime
 on:
   workflow_call:
     inputs:
-      previous_tv_run:
-        type: string
-        default: ''
       tv_comparison:
         type: string
         default: floor
@@ -13,9 +10,6 @@ on:
         default: game
   workflow_dispatch:
     inputs:
-      previous_tv_run:
-        type: string
-        default: ''
       tv_comparison:
         type: choice
         default: floor
@@ -143,6 +137,7 @@ jobs:
             -cart build/shared/game.nes -video none -sound none -nothrottle -seconds_to_run 90 \
             -autoboot_delay 0 -autoboot_script tests/nes/shell_barrels.lua | tee barrels.log
           grep -F 'BATTLECITY_BARRELS_OK' barrels.log
+          python3 tests/nes/tank_poses.py build/shared/game.nes barrels.log
           python3 tests/nes/verify_stages.py build/shared/game.nes --suite loop --report loop.csv
       - uses: actions/upload-artifact@v4
         if: always()
@@ -241,17 +236,6 @@ jobs:
           name: web-clock-and-endings
           path: build/web-observations/
 
-  web-upgrade:
-    needs: package-web
-    if: inputs.cartridge == 'game' && inputs.previous_tv_run != ''
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/web-upgrade.yml
-    with:
-      current: ${{ github.run_id }}
-      previous: ${{ inputs.previous_tv_run }}
-
   package:
     permissions:
       contents: read
@@ -285,13 +269,6 @@ jobs:
         if: matrix.platform == 'android'
         with:
           gradle-version: '8.7'
-      - name: Create the signing key for the TV upgrade test
-        if: matrix.abi == 'x86' && inputs.previous_tv_run != ''
-        run: |
-          key="$RUNNER_TEMP/battlecity-tv-upgrade.jks"
-          keytool -genkeypair -noprompt -storetype JKS -keystore "$key" -storepass android -keypass android \
-            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Android Debug,O=Android,C=US"
-          echo "BATTLECITY_TV_TEST_KEYSTORE=$key" >> "$GITHUB_ENV"
       - name: Build Android TV
         if: matrix.platform == 'android'
         run: |
@@ -397,13 +374,6 @@ jobs:
           name: tv-arm32-results
           path: build/tv-arm32-result/
           if-no-files-found: warn
-      - uses: actions/download-artifact@v4
-        if: matrix.abi == 'x86' && inputs.previous_tv_run != ''
-        with:
-          run-id: ${{ inputs.previous_tv_run }}
-          github-token: ${{ github.token }}
-          name: game-tv-emulator
-          path: previous-tv
       - name: Boot the Android SDK television image and test both gamepads
         if: matrix.abi == 'x86' && inputs.cartridge == 'game'
         timeout-minutes: 160
@@ -414,25 +384,12 @@ jobs:
           exec > >(tee "$RUNNER_TEMP/battlecity-test.log") 2>&1
           mkdir -p build/tv-result
           sha256sum deliverable/tv-emulator{,-candidate}.apk build/shared/game.nes > build/tv-result/tested-sha256.txt
-          previous=()
-          if [[ -f previous-tv/tv-emulator.apk ]]; then
-            sdk_signer="$ANDROID_HOME/build-tools/34.0.0/apksigner"
-            "$sdk_signer" verify previous-tv/tv-emulator.apk
-            sha256sum previous-tv/tv-emulator.apk > build/tv-result/previous-sha256.txt
-            "$sdk_signer" sign --ks "$BATTLECITY_TV_TEST_KEYSTORE" --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out previous-tv/upgrade.apk previous-tv/tv-emulator.apk
-            for app in previous-tv/upgrade.apk deliverable/tv-emulator{,-candidate}.apk; do
-              "$sdk_signer" verify --print-certs "$app" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' > "$app.cert"
-              test -s "$app.cert"
-              cmp previous-tv/upgrade.apk.cert "$app.cert"
-            done
-            previous=(--previous previous-tv/upgrade.apk)
-          fi
           case "$TV_COMPARISON" in
             floor) comparison=(--suite floor --suite direct-check) ;;
             presentation) comparison=(--suite presentation) ;;
             *) echo "Unknown TV comparison: $TV_COMPARISON" >&2; exit 2 ;;
           esac
-          bash tests/nes/television-avd.sh deliverable/tv-emulator-candidate.apk build/shared/game.lbl build/tv-result --stable deliverable/tv-emulator.apk "${previous[@]}" --record-candidate-failure --suite pipeline --suite held-out --suite controls --suite candidate-controls --suite geometry --suite prototype --suite timing --suite menu-samples "${comparison[@]}"
+          bash tests/nes/television-avd.sh deliverable/tv-emulator-candidate.apk build/shared/game.lbl build/tv-result --stable deliverable/tv-emulator.apk --record-candidate-failure --suite pipeline --suite held-out --suite controls --suite candidate-controls --suite geometry --suite prototype --suite timing --suite menu-samples "${comparison[@]}"
           passed=$(PYTHONPATH=tests/nes python3 -c "from tv_release_gate import preliminary;from pathlib import Path;print(int(all(preliminary(Path('build/tv-result'),'egl-tv').values())))")
           echo "BATTLECITY_PROBE_PASSED=$passed" >> "$GITHUB_ENV"
       - name: Two independent cold boots after passing the renderer prototype

@@ -92,10 +92,14 @@ def freeze(video, folder):
 
 
 def tile_pixels(rom,tile,attr,offset_x,offset_y):
-    base=16+rom[4]*16384+16*(256+tile)
+    tall = rom[6] >> 4 == 5
+    start = 16 + rom[4]*16384
+    base = start + (8192 + ((tile & 1)*256 + (tile & 254))*16 if tall else 4096 + 16*tile)
+    height = 16 if tall else 8
     points=set()
-    for y in range(8):
-        row=7-y if attr&128 else y
+    for y in range(height):
+        sy = height-1-y if attr&128 else y
+        row = 16*(sy//8) + sy%8
         for x in range(8):
             bit=x if attr&64 else 7-x
             color=(rom[base+row]>>bit&1)+2*(rom[base+row+8]>>bit&1)

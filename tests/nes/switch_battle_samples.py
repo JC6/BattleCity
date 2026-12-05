@@ -101,10 +101,9 @@ def verify(video, image, output):
         writer = csv.writer(file)
         writer.writerow(('direction','capture_index_after_seek_30s','source_seconds','left','top','visible_pixels','pixel_errors'))
         for direction,first,count,x,y,dx,dy,index in TRACKS:
-            start = 16+rom[4]*16384+16*index
-            tile = rom[start:start+16]
+            tile = chr_square(rom, index)
             glyph = normalize({(7-u if direction=='left' else u, v) for v in range(8) for u in range(8)
-                               if (tile[v] | tile[v+8]) & (128>>u)})
+                               if tile[16*v+u]})
             for i in range(count):
                 frame = captured[first+i]
                 left,top = x+dx*i,y+dy*i

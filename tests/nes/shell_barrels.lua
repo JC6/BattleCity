@@ -2,7 +2,9 @@
 local machine=manager.machine
 local device=machine.devices[":maincpu"]
 local bus=device.spaces.program
-local ppu=machine.devices[":ppu"].spaces.videoram
+-- Outside a PPU sprite fetch MMC5 can expose the background bank to the
+-- debugger. Decode the sprite bank selected at reset from the mounted cart.
+local chr=machine.memory.regions[":nes_slot:cart:chr_rom"]
 local addr={}
 for line in io.lines(assert(os.getenv("BATTLECITY_LABELS"))) do
     local value,name=line:match("^al (%x+) %._([%w_]+)$")
@@ -76,13 +78,15 @@ read(addr.draw_shots,function()
                         case.direction,case.tread,case.scene,table.concat(oam)))
     if case.grade==0 and case.scene=="open" and case.tread==0 then
     local front,axes=-1000,{}
-    for sprite=0,3 do
+    for sprite=0,1 do
         local base=0x200+sprite*4
         local attr=bus:read_u8(base+2)
-        local tile=0x1000+16*bus:read_u8(base+1)
-        for y=0,7 do
-            local row=tile+((attr&128)~=0 and 7-y or y)
-            local plane=ppu:read_u8(row)|ppu:read_u8(row+8)
+        local raw=bus:read_u8(base+1)
+        local tile=(raw&1)*0x1000+16*(raw&254)
+        for y=0,15 do
+            local sy=(attr&128)~=0 and 15-y or y
+            local row=tile+16*(sy//8)+(sy%8)
+            local plane=chr:read_u8(8192+row)|chr:read_u8(8192+row+8)
             for x=0,7 do
                 if (plane&(1<<((attr&64)~=0 and x or 7-x)))~=0 then
                     local px=bus:read_u8(base+3)+x-96

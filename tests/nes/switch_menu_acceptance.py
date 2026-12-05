@@ -43,7 +43,8 @@ def measure(run,previous,destination,*,retained_focus=False,focus_round=None):
                             folder=(previous if version=='previous' else run)/'web-clock-and-endings/screens'
                             file=folder/f'{scene}-{height}{suffix}.png'
                         else:
-                            folder=run/'tv-device-results/menu-samples'/str(height)/version
+                            source = previous if version == 'previous' else run
+                            folder=source/'tv-device-results/menu-samples'/str(height)/'current'
                             file=folder/f'{scene}{suffix}.png'
                         pixels=observed(file,region,height)
                         samples.append(pixels)
@@ -62,7 +63,7 @@ def measure(run,previous,destination,*,retained_focus=False,focus_round=None):
     return rows
 
 
-def control_samples(run, destination):
+def control_samples(run, previous, destination):
     # Exclude the Save button and changing game previews. Use the pixels of the
     # focused control and its label, including the confirmation prompt itself.
     controls={'slot-focus':(133,246,389,293), 'confirm-focus':(335,247,945,326),
@@ -75,10 +76,11 @@ def control_samples(run, destination):
                 for version in ('previous','current'):
                     for suffix in ('','-repeat'):
                         if platform=='Web':
-                            folder='upgrade-webkit' if version=='previous' else 'web-clock-and-endings'
-                            file=run/folder/'screens'/f'{scene}-{height}{suffix}.png'
+                            source = previous if version == 'previous' else run
+                            file=source/'web-clock-and-endings/screens'/f'{scene}-{height}{suffix}.png'
                         else:
-                            file=run/'tv-device-results/menu-samples'/str(height)/version/(scene+suffix+'.png')
+                            source = previous if version == 'previous' else run
+                            file=source/'tv-device-results/menu-samples'/str(height)/'current'/(scene+suffix+'.png')
                         with file.open('rb') as f: size=struct.unpack('>II',f.read(24)[16:])
                         assert size==({720:1280,1080:1920}[height],height),file
                         bitmap=grid(file)

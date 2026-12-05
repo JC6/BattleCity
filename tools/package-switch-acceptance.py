@@ -100,15 +100,12 @@ def package(run,previous,out,identity,arm_dir=None,signer=None,reference_arm=Non
     assert all(r['result']=='passed' and r['cartridge_sha256']==digest for r in stages+loop)
     clocks=[]
     for engine in ('chromium','webkit'):
-        assert 'passed previous-release save upgrade' in (run/f'upgrade-{engine}/upgrade-{engine}.log').read_text()
         for hz in ('native','60','120'):
             data=[json.loads(l) for l in (run/f'web-clock-and-endings/{engine}-{hz}.jsonl').read_text().splitlines() if l.startswith('{')]
             data=[r for r in data if 'run' in r]
             assert [r['run'] for r in data]==[1,2,3]
             assert all(.99<=r['speed']<=1.01 and .99<=r['audioSpeed']<=1.01 for r in data)
             clocks.extend(data)
-    upgrade=json.loads((tv/'upgrade.json').read_text())
-    assert upgrade['cartridge']==digest and upgrade['thumbnailPreserved'] and upgrade['lockPreserved']
     endings=[]
     for platform,folder in [('web',run/'web-clock-and-endings'),('tv',tv/'timing')]:
         for case in ROUTES:
@@ -136,7 +133,7 @@ def package(run,previous,out,identity,arm_dir=None,signer=None,reference_arm=Non
     if floor:
         from tv_floor_report import sections as floor_sections
         swap=floor_sections(run)
-        controls=control_samples(run,out/'menu-controls.csv')
+        controls=control_samples(run,previous,out/'menu-controls.csv')
         swap.append('<h2>菜单相邻焦点回归</h2>'+table(('平台','屏高','画面','超过重复波动的色值'),
                     [[r['platform'],r['height'],r['scene'],r['channels_above_noise']] for r in controls]))
     else:
@@ -149,7 +146,7 @@ def package(run,previous,out,identity,arm_dir=None,signer=None,reference_arm=Non
           *swap,'<h2>Switch 菜单</h2><p>像素交并比按相同分辨率的前一版、当前版和两次重复截图计算。独立留验包含两位作者的系统菜单，以及英文合集共用的画面设置。</p>',
           table(('平台','屏高','区域','前一版','当前版','验收'),[[r['platform'],r['height'],r['region'],f"{r['previous']:.2%}",f"{r['current']:.2%}",r['passed']] for r in measured if r['role']=='anchor']),
           f'<p>锚点及留验共 {sum(r["role"]!="calibration" for r in measured)} 项，其中 {len(failed)} 项未达到预设条件。逐项结果见数据包。</p>',
-          '<h2>回归</h2>',f'<p>35 个独立关卡，连续 70 关（{loop[0]["reference_updates"]} 次更新），两个浏览器的旧存档升级，以及电视旧存档升级。</p>',
+          '<h2>回归</h2>',f'<p>35 个独立关卡，连续 70 关（{loop[0]["reference_updates"]} 次更新），以及两端的当前存档与手柄回归。</p>',
           table(('浏览器','刷新模式','轮次','游戏速度','PCM 速度'),[[r['engine'],r['cadence'],r['run'],f"{r['speed']:.2%}",f"{r['audioSpeed']:.2%}"] for r in clocks])]
     if retained:
         html.extend(['<h3>已撤回的 Save 焦点试验</h3>',
@@ -186,7 +183,7 @@ def package(run,previous,out,identity,arm_dir=None,signer=None,reference_arm=Non
                 for f in sorted(folder.rglob('*.png')):
                     if f.name.startswith(('system-menu','screen-settings')):
                         add_evidence(z,'focus-trial/'+str(f.relative_to(trial)),source=f)
-        for folder in [tv,run/'tv-arm32-results',run/'web-clock-and-endings',run/'campaign-loop',*sorted(run.glob('stage-replay-*')),*sorted(run.glob('upgrade-*'))]:
+        for folder in [tv,run/'tv-arm32-results',run/'web-clock-and-endings',run/'campaign-loop',*sorted(run.glob('stage-replay-*'))]:
             for f in sorted(folder.rglob('*')):
                 if f.is_file() and f.name not in ('artifact.json','emulator.log','logcat.txt','device.log'):
                     add_evidence(z,f.relative_to(run),source=f)

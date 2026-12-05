@@ -1,6 +1,5 @@
 """Compile the repository's NES cue bytecode to vblank-timed note streams."""
-import ast
-import re
+import json
 
 
 def _expand(track, periods):
@@ -63,10 +62,8 @@ def _expand(track, periods):
 
 
 def compile_audio(catalogue):
-    source = re.sub(r'//[^\n]*', '', catalogue.read_text())
-    periods = ast.literal_eval(re.search(r'NOTE_PERIODS = (\[[^\]]+\])', source)[1])
-    tracks = ast.literal_eval(source.split('AUDIO_TRACKS:', 1)[1].split('= ', 1)[1]
-                              .split(';', 1)[0].replace('null', 'None'))
+    data = json.loads(catalogue.read_text())
+    periods, tracks = data['periods'], data['tracks']
     assert len(tracks) == 28 and all(not t or 1 <= t[0] <= 4 for t in tracks)
     names = [f'cue_{i}' if track else '0' for i, track in enumerate(tracks)]
     lines = ['cue_lows: .lobytes ' + ','.join(names),

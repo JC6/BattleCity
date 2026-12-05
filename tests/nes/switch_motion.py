@@ -29,12 +29,34 @@ def crop(frame, x, y, width=16):
 
 def chr_square(rom, index):
     start = 16 + rom[4]*16384 + index*16
+    if rom[6] >> 4 == 5 and index >= 256:
+        # The research CSVs identify shapes by their original 8x8 indices.
+        # The released MMC5 cart stores each shape as two 8x16 OAM columns.
+        if index in (260, 268):
+            raw = 3 + index - 260  # initial player, right-facing
+        elif index in (440, 510, 511):
+            raw = {440: 0, 510: 2, 511: 4}[index]
+        elif 384 <= index < 440:
+            raw = index - 256 + 8
+        elif 458 <= index < 510:
+            raw = index - 256 - 64
+        else:
+            raise ValueError(f'unknown research sprite {index}')
+        image = []
+        for y in range(16):
+            for x in range(16):
+                column = raw ^ (128 if x >= 8 else 0)
+                offset = 16 + rom[4]*16384 + 8192 + ((column & 1)*256 + (column & 254))*16
+                row = offset + (y//8)*16 + y%8
+                bit = 7-x%8
+                image.append((rom[row] >> bit & 1) | (rom[row+8] >> bit & 1)*2)
+        return image
     result = []
     for y in range(16):
         for x in range(16):
             tile = start + 16*(2*(y//8)+x//8) + y%8
             bit = 7-x%8
-            result.append((rom[tile]>>bit & 1) | (rom[tile+8]>>bit & 1)*2)
+            result.append(((rom[tile]>>bit & 1) | (rom[tile+8]>>bit & 1)*2) if tile+8 < len(rom) else 0)
     return result
 
 

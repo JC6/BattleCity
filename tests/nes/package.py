@@ -1,5 +1,6 @@
 """Check the cartridge and its persistent-state identity in a deliverable."""
 import argparse
+import subprocess
 from hashlib import sha256
 from pathlib import Path
 from struct import unpack_from
@@ -17,7 +18,15 @@ def verify(archive, cartridge, abi='arm64-v8a'):
         for name in ('battle_surround.jpg','battle_stars.jpg','battle_symbols.jpg'):
             entries = [entry for entry in package.namelist() if entry.rsplit('/',1)[-1] == name]
             assert len(entries) == 1 and package.read(entries[0]) == (images/name).read_bytes(), name
+        icon = images.parent/'drawable-xhdpi/game_icon.png'
         if archive.suffix == '.apk':
+            for folder, name, size in (('drawable-xhdpi', 'game_icon', (160,160)),
+                                       ('drawable-xhdpi', 'game_banner', (320,180)),
+                                       ('drawable-zh-xhdpi', 'game_banner', (320,180))):
+                entries = [path for path in package.namelist()
+                           if path.startswith('res/'+folder+'-') and path.endswith('/'+name+'.png')]
+                assert len(entries) == 1, (folder, name, entries)
+                assert unpack_from('>II', package.read(entries[0]), 16) == size, entries[0]
             assert package.read('assets/game.nes') == contents, 'APK cartridge differs'
             assert package.read('assets/cartridge.id').decode() == identity, 'APK save identity differs'
             names = set(package.namelist())
@@ -30,8 +39,14 @@ def verify(archive, cartridge, abi='arm64-v8a'):
                 kind, machine = unpack_from('<HH', header, 16)
                 assert kind == 3 and (header[4], machine) == ELF_ABIS[abi], f'{library} is not a {abi} shared library'
         else:
-            assert identity in package.read('index.html').decode(), 'Web save identity differs'
-            assert contents in package.read('battlecity.wasm'), 'WebAssembly cartridge differs'
+            html = package.read('index.html').decode()
+            assert identity in html, 'Web save identity differs'
+            assert 'href="game_icon.png"' in html and package.read('game_icon.png') == icon.read_bytes()
+            assert '<title>Battle City</title>' in html and '坦克大战' in html
+            # Binaryen can omit zero-filled ranges from the module's data segments.
+            # Read the initialized linear memory using the same WebAssembly semantics as the browser.
+            subprocess.run(['node', str(Path(__file__).with_name('package-web.cjs')), str(cartridge)],
+                           input=package.read('battlecity.wasm'), check=True)
     print(f'{archive.name} embeds {identity}')
 
 

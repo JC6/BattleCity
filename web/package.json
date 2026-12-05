@@ -1,30 +1,7 @@
 {
-  "name": "battlecity-web",
-  "version": "1.0.0",
+  "name": "battlecity-browser-tests",
   "private": true,
-  "type": "module",
-  "license": "GPL-2.0",
-  "engines": { "node": ">=24 <25" },
-  "scripts": {
-    "dev": "vite --host 0.0.0.0",
-    "typecheck": "npm run typecheck:app && npm run typecheck:tests",
-    "typecheck:app": "tsc --noEmit",
-    "typecheck:tests": "tsc --noEmit -p tsconfig.tests.json",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "build": "npm run typecheck && npm run bundle --",
-    "bundle": "vite build",
-    "preview": "vite preview --host 0.0.0.0",
-    "test:e2e": "playwright test",
-    "test:deploy": "BATTLECITY_PRODUCTION=1 playwright test",
-    "validate:desktop": "npm run typecheck && npm test && npm run test:e2e && npm run bundle && npm run test:deploy"
-  },
-  "dependencies": { "phaser": "4.2.1" },
   "devDependencies": {
-    "@playwright/test": "1.63.0",
-    "@types/node": "24.19.2",
-    "typescript": "7.0.2",
-    "vite": "8.3.2",
-    "vitest": "5.0.3"
+    "@playwright/test": "1.63.0"
   }
 }

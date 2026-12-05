@@ -9,7 +9,7 @@ local file = assert(io.open(assert(os.getenv("BATTLECITY_GOLDENS")), "r"))
 local source = file:read("*a")
 file:close()
 local cases = {}
-for id, frames, hash, writes in source:gmatch("(0x%x+): %[(%d+), (0x%x+), (%d+)%]") do
+for id, frames, hash, writes in source:gmatch("(0x%x+),(%d+),(0x%x+),(%d+)") do
     cases[#cases+1] = {id=tonumber(id), frames=tonumber(frames), hash=tonumber(hash), writes=tonumber(writes)}
 end
 assert(#cases==27,"missing reference audio traces")

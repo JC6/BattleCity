@@ -837,10 +837,10 @@ def verify_install(apk, results):
     (results / 'installed-package.json').write_text(json.dumps({'abi': primary[1], 'sha256': digest}, indent=2))
 
 
-def run(apk, labels, results, suite, previous=None, formal=False):
+def run(apk, labels, results, suite, formal=False):
     results.mkdir(parents=True,exist_ok=True)
-    adb('install','-r',str(previous or apk))
-    if suite in ('controls', 'nintendo') and not previous:
+    adb('install','-r',str(apk))
+    if suite in ('controls', 'nintendo'):
         verify_install(apk, results)
     directory = private('pwd').decode().strip()+'/files'
     private('mkdir','-p','files')
@@ -848,24 +848,13 @@ def run(apk, labels, results, suite, previous=None, formal=False):
         digest = package.read('assets/cartridge.id').decode('ascii')
     if not re.fullmatch(r'[a-f0-9]{64}', digest):
         raise ValueError('Invalid bundled cartridge identity')
-    current_slot = f'files/states/{digest}/nes/1.sta'
-    slot = current_slot
-    if previous:
-        with ZipFile(previous) as package:
-            prior = package.read('assets/cartridge.id').decode('ascii')
-        assert re.fullmatch(r'[a-f0-9]{64}',prior)
-        slot = f'files/states/{prior}/nes/1.sta'
+    slot = f'files/states/{digest}/nes/1.sta'
     # Leave existing player files intact. A completed run removes its own slot.
     test_files = ['files/'+name for name in ('nes.ini','tv-observer.lua','tv-observation',
                                                'tv-observation.tmp','tv-audio.wav','ending.csv','ending.lbl','ending.wav','rewind.csv','tv-profile.jsonl','tv-fixed','tv-low-buffer','tv-core-only','tv-producer-only','tv-egl-full-copy','tv-sync-log','tv-producer.json','tv-boundaries.csv','tv-egl-legacy','tv-egl-prepared','tv-egl-upload','tv-egl-immediate','tv-egl-direct','tv-egl-uncached','tv-texture.ppm','tv-capture','tv-expanded.ppm','tv-source.ppm','tv-expanded.tmp','tv-force-full','tv-layer.ppm','tv-layer.tmp')]
     test_files.extend(['files/tv-moving-check','files/tv-plain-swap','files/tv-hints.csv',
                        *(f'files/tv-fixed-probe-{n}' for n in range(4))])
     test_files.extend((slot,slot+'.png',slot+'.lock'))
-    if slot!=current_slot: test_files.extend((current_slot,current_slot+'.png',current_slot+'.lock'))
-    if previous:
-        for first in {slot,current_slot}:
-            for number in (2,3,4):
-                test_files.extend(first.removesuffix('1.sta')+f'{number}.sta'+suffix for suffix in ('','.png','.lock'))
     for name in test_files:
         if private('ls','-d',name,check=False).strip()==name.encode():
             raise RuntimeError('Use a clean TV test profile: found '+name)
@@ -1019,32 +1008,30 @@ def run(apk, labels, results, suite, previous=None, formal=False):
             for _ in range(2):
                 one.tap(EAST)
             check(lambda s:not s['menu'],'return from staff credits to the title')
-            if not previous:
-                one.tap(SELECT)
-                one.tap(SELECT)
-                one.tap(START)
-                check(lambda s:s['mode']==2,'Construction editor')
-                return_from_home()
-                frozen=state()
-                one.tap(SOUTH)
-                assert state()['emu_us']==frozen['emu_us'], 'paint resumed the editor'
-                one.tap(START)
-                check(lambda s:s['mode']==2 and s['emu_us']>frozen['emu_us'],'fresh Start resumed the editor')
-                adb('shell','am','force-stop',PACKAGE)
-                launch()
+            one.tap(SELECT)
+            one.tap(SELECT)
+            one.tap(START)
+            check(lambda s:s['mode']==2,'Construction editor')
+            return_from_home()
+            frozen=state()
+            one.tap(SOUTH)
+            assert state()['emu_us']==frozen['emu_us'], 'paint resumed the editor'
+            one.tap(START)
+            check(lambda s:s['mode']==2 and s['emu_us']>frozen['emu_us'],'fresh Start resumed the editor')
+            adb('shell','am','force-stop',PACKAGE)
+            launch()
             one.tap(START)
             check(lambda s:s['mode']==6,'solo stage selection')
             one.tap(START)
             check(lambda s:s['mode']==1 and s['players']==1,'solo battlefield')
             check(lambda s:s['y1']==192,'solo spawn')
-            if not previous:
-                two.tap(SOUTH)
-                pid=adb('shell','pidof','-s',PACKAGE).decode().strip()
-                two.close()
-                wait_gamepad_change(pid,b'disconnected')
-                after=state()['emu_us']
-                check(lambda s:s['emu_us']>after+100000,'unused P2 disconnect left solo play running')
-                pads[1]=two=Pad(2,events)
+            two.tap(SOUTH)
+            pid=adb('shell','pidof','-s',PACKAGE).decode().strip()
+            two.close()
+            wait_gamepad_change(pid,b'disconnected')
+            after=state()['emu_us']
+            check(lambda s:s['emu_us']>after+100000,'unused P2 disconnect left solo play running')
+            pads[1]=two=Pad(2,events)
             pulse_ms = max(90, round(150 * wall_per_game_second(2_500_000, 'rewind history')))
             one.direction(-1)
             advanced=check(lambda s:s['y1']<=152,'travel before rewind')
@@ -1109,33 +1096,7 @@ def run(apk, labels, results, suite, previous=None, formal=False):
             check(lambda s:s['menu'],'protected slot keeps the picker open')
             capture('protected-slot', (22,37,44,58))
             adb('shell','am','force-stop',PACKAGE)
-            if previous:
-                before = private('cat',slot)
-                # Exercise migration of all slots, including an old state
-                # without a thumbnail and a second protected slot.
-                for number in (2,3,4):
-                    target=slot.removesuffix('1.sta')+f'{number}.sta'
-                    private('cp','-p',slot,target)
-                    if number!=3: private('cp','-p',slot+'.png',target+'.png')
-                    if number==4: private('cp','-p',slot+'.lock',target+'.lock')
-                adb('install','-r',str(apk))
-                verify_install(apk, results)
-                assert before==private('cat',slot) and preview==private('cat',slot+'.png')
-                assert private('ls',slot+'.lock').strip()==(slot+'.lock').encode()
             launch()
-            if previous:
-                assert wait(lambda: private('cat',current_slot,check=False),lambda data: data==before,'copied previous slot')==before
-                assert private('cat',current_slot+'.png')==preview and private('ls',current_slot+'.lock',check=False).strip()==(current_slot+'.lock').encode()
-                assert private('cat',slot)==before and private('cat',slot+'.png')==preview
-                for number in (2,3,4):
-                    target=current_slot.removesuffix('1.sta')+f'{number}.sta'
-                    assert private('cat',target)==before
-                    if number!=3: assert private('cat',target+'.png')==preview
-                    else: assert private('ls',target+'.png',check=False).strip()!=(target+'.png').encode()
-                    assert (private('ls',target+'.lock',check=False).strip()==(target+'.lock').encode())==(number==4)
-                (results/'upgrade.json').write_text(json.dumps({'slotSha256':hashlib.sha256(before).hexdigest(),
-                                                              'previousCartridge':prior,'cartridge':digest,
-                                                              'thumbnailPreserved':True,'lockPreserved':True,'slotsVerified':4}))
             open_system_menu(one)
             check(lambda s:s['menu'],'load menu')
             reach(load_button,one.down,'Load')
@@ -1208,7 +1169,6 @@ if __name__=='__main__':
     parser.add_argument('--formal',action='store_true',help='measure the packaged candidate and capture its software reference')
     parser.add_argument('--record-candidate-failure',action='store_true',
                         help='record a failing optional candidate control run for the release selector')
-    parser.add_argument('--previous',type=Path)
     parser.add_argument('--stable',type=Path)
     args=parser.parse_args()
     errors=[]
@@ -1226,13 +1186,12 @@ if __name__=='__main__':
                 try:
                     for width,height in [(1280,720),(1920,1080)]:
                         adb('shell','wm','size',f'{width}x{height}')
-                        for tag,package in [('previous',args.previous),('current',args.stable or args.apk)]:
-                            if package: run(package,args.labels,folder/str(height)/tag,suite)
+                        run(args.stable or args.apk,args.labels,folder/str(height)/'current',suite)
                 finally:
                     adb('shell','wm','size',prior_size[1] if prior_size else 'reset')
                 continue
             app = args.stable if suite in ('controls','timing') and args.stable else args.apk
-            run(app,args.labels,folder,suite,args.previous if suite=='controls' else None,formal=args.formal)
+            run(app,args.labels,folder,suite,formal=args.formal)
         except Exception as error:
             if args.record_candidate_failure and suite=='candidate-controls':
                 folder.mkdir(parents=True,exist_ok=True)

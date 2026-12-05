@@ -1,13 +1,15 @@
 Battle City homebrew cartridge implementation. Project code is under GPL-2.0.
 Battle City (1985) is a NAMCO title. Stage layouts and enemy queues are
-compiled from the repository's web/src/data/original.ts catalogue.
-Sound cue data is compiled from the repository's web/src/platform/audio-cues.ts
-catalogue, transcribed from the Battle City sound bank as attributed there.
+compiled from the repository's runtime/cartridge/stages.json catalogue.
+Sound cue data is compiled from the repository's runtime/cartridge/audio-cues.json
+catalogue, transcribed from the Battle City sound bank at revision
+df2c8e55e7f13e5792482527db9e7c9e4a84c6e1 of cyneprepou4uk/NES-Games-Disassembly.
 The NES APU playback code is implemented in this project. Combat behaviour
 was measured with scripted controller input against the Famicom program.
 Stage-one graphic shapes and colours were compared with Nintendo's public
 NAMCO MUSEUM ARCHIVES Volume 2 Switch screenshot, image 01. The graphics
-are assembled by this project's tile generator. Research cartridge images
+are assembled from local pixel transcriptions, cross-checked against Battle City CHR
+SHA-256 a5d5a10b0fbe9b1a8b8806a06af2634d25ed993b3659131d01acdf86de9c00e9. Research cartridge images
 are not part of the distribution.
 The build uses cc65's runtime library. Its license is reproduced below.
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/

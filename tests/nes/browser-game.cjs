@@ -214,18 +214,6 @@ async function slotDigest(page, slot) {
     }, slot);
 }
 
-async function stateFilesDigest(page, slotPath) {
-    return page.evaluate(async file => {
-        const digests = [];
-        for (const suffix of ['', '.png', '.lock']) {
-            if (suffix === '.lock' && !FS.analyzePath(file + suffix).exists) { digests.push(null); continue; }
-            const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', FS.readFile(file + suffix)));
-            digests.push(Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join(''));
-        }
-        return digests;
-    }, slotPath);
-}
-
 async function captureMenuSizes(page, name) {
     if (!process.env.BATTLECITY_CAPTURE_DIR) return;
     const original=page.viewportSize();
@@ -362,7 +350,7 @@ function observeSound() {
 async function verifyScenarios(page, suite, players = 1, scenario = '') {
     const script = readFileSync(path.join(__dirname, suite + '.lua'), 'utf8');
     const goldens = suite === 'audio' ?
-        readFileSync(path.join(__dirname, '../../web/tests/platform/audio-driver.test.ts'), 'utf8') :
+        readFileSync(path.join(__dirname, 'fixtures/audio.csv'), 'utf8') :
         ['combat','ending','campaign'].includes(suite) ?
             readFileSync(path.join(__dirname, 'fixtures', suite, scenario + '.csv'), 'utf8') : '';
     const inputs = suite === 'campaign' ?
@@ -390,8 +378,8 @@ async function verifyScenarios(page, suite, players = 1, scenario = '') {
                 ENV.BATTLECITY_INPUT = '/input.pads';
             }
             if (goldens) {
-                ENV.BATTLECITY_GOLDENS = '/goldens.ts';
-                FS.writeFile('/goldens.ts', goldens);
+                ENV.BATTLECITY_GOLDENS = '/goldens.csv';
+                FS.writeFile('/goldens.csv', goldens);
             }
         }];
         Module.print = message => {
@@ -439,7 +427,7 @@ async function verifySoloControls(page, suite) {
         bounds.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 1));
         // The old package supplies a save and menu captures. Its live battlefield
         // is checked only when that package is itself the build under test.
-        if (suite !== 'upgrade') await capture(page, height === 720 ? 'stage-1' : 'stage-1-1080');
+        await capture(page, height === 720 ? 'stage-1' : 'stage-1-1080');
     }
     await menu(page, ['Escape']);
     await page.waitForFunction(() => document.querySelector('#display').dataset.menu === '1');
@@ -487,7 +475,7 @@ async function verifySoloControls(page, suite) {
         await page.waitForFunction(value=>Module.canvas.dataset.picture===value,flags);
     }
     assert.equal(await page.evaluate(() => Module.canvas.style.imageRendering), 'auto');
-    if (suite === 'menu-samples' || suite === 'upgrade') return;
+    if (suite === 'menu-samples') return;
     await menu(page, ['Home','Enter','End','Enter']);
     await menu(page, ['Home','ArrowRight','ArrowRight','Enter']);
     await capture(page, 'controller-settings');
@@ -757,7 +745,7 @@ async function verify(engine, suite) {
             await verifyCombat(page);
             return;
         }
-        if (suite && !['controls','menu-samples','upgrade'].includes(suite)) {
+        if (suite && !['controls','menu-samples'].includes(suite)) {
             await verifyScenarios(page, suite);
             if (suite === 'opening') await verifyScenarios(page, suite, 2);
             return;
@@ -814,12 +802,6 @@ async function verify(engine, suite) {
             'Home','ArrowLeft','Enter','Enter'], 'Game saved.');
         assert.equal(await slotDigest(page, 1), firstSlot, 'cancel changed slot one');
         const fourthSlot = await slotDigest(page, 4);
-        if (suite === 'upgrade') {
-            for (const slot of [2,3]) {
-                await menu(page,['Escape','Home','Enter','Home',...Array(slot-1).fill('ArrowRight'),'Enter','Enter'],'Game saved.');
-                await slotDigest(page,slot);
-            }
-        }
         await menu(page, ['Escape','Home','Enter','Home','Delete'], 'Slot lock saved.');
         // Check the compositor output for the NES background and visible
         // game pixels in the saved two-player preview.
@@ -851,16 +833,7 @@ async function verify(engine, suite) {
         // Selecting a protected slot must leave the cursor here. Move to slot four
         // and cancel its overwrite to verify the protected state was untouched.
         await menu(page, ['Enter','ArrowLeft','Enter','End','Enter']);
-        const upgrade = process.env.BATTLECITY_UPGRADE_URL;
-        if (upgrade) assert.equal(new URL(upgrade).origin,new URL(url).origin,'upgrade requires the same browser origin');
-        const slotFiles = base => Promise.all([1,2,3,4].map(n => stateFilesDigest(page,base.replace(/1\.sta$/,n+'.sta'))));
-        const oldFiles = upgrade && await slotFiles(slotPath);
-        await start(page,upgrade || url);
-        let newSlot;
-        if (upgrade) {
-            newSlot = await page.evaluate(() => Module.arguments[Module.arguments.indexOf('-state_directory')+1]+'/nes/1.sta');
-            assert.deepEqual(await slotFiles(newSlot),oldFiles,'all four upgraded states, thumbnails and locks');
-        }
+        await start(page, url);
         assert.equal(await slotDigest(page, 4), fourthSlot, 'slot four changed after reload');
         assert.equal(await page.evaluate(() => Module.canvas.dataset.picture), '3', 'picture settings did not survive reload');
         const lockPath = await page.evaluate(() => Module.arguments[Module.arguments.indexOf('-state_directory')+1]+'/nes/1.sta.lock');
@@ -879,17 +852,7 @@ async function verify(engine, suite) {
         } finally { await page.keyboard.up('ArrowDown'); }
         await menu(page,['Escape','End','Enter','Enter']);
         await page.waitForFunction(() => gameState.mode===0 && !gameState.titleScroll && !window.menuActive);
-        if (upgrade) {
-            if (newSlot !== slotPath) {
-                assert.deepEqual(await slotFiles(slotPath),oldFiles,'migrated writes must preserve the old namespace');
-            } else {
-                assert.equal(await page.evaluate(p => FS.analyzePath(p+'.lock').exists,slotPath),false);
-                assert.ok(await slotDigest(page,1),'updated save in the shared namespace');
-            }
-            console.log(engine.name() + ' passed previous-release save upgrade, slot protection and second-player movement');
-        }
         assert.deepEqual(errors, []);
-        if (suite === 'upgrade') return;
         console.log(engine.name() + ' passed 720p/1080p viewport, solo, stage selection, Construction, co-op, shooting, pause, rewind and persistent save/load');
         if (engine === chromium && suite !== 'controls') {
             await verifyScenarios(page, 'attract');
@@ -910,11 +873,8 @@ async function verify(engine, suite) {
     if (!url) throw new Error('Serve the packaged site and pass its URL');
     const requested = process.argv[4];
     const suite = process.argv[5];
-    if (suite === 'upgrade' && !process.env.BATTLECITY_UPGRADE_URL) {
-        throw new Error('Set BATTLECITY_UPGRADE_URL to the destination package');
-    }
-    if (suite && !['controls', 'menu-samples', 'upgrade', 'interruptions'].includes(suite) && (requested !== 'chromium' || !['attract', 'opening', 'combat', 'ending', 'campaign', 'game', 'audio'].includes(suite))) {
-        throw new Error('Use controls, menu-samples or upgrade for either browser, or attract, opening, combat, ending, campaign, game or audio for Chromium');
+    if (suite && !['controls', 'menu-samples', 'interruptions'].includes(suite) && (requested !== 'chromium' || !['attract', 'opening', 'combat', 'ending', 'campaign', 'game', 'audio'].includes(suite))) {
+        throw new Error('Use controls, menu-samples for either browser, or attract, opening, combat, ending, campaign, game or audio for Chromium');
     }
     for (const engine of [chromium, webkit]) {
         if (!requested || engine.name() === requested) await verify(engine, suite);

@@ -9,10 +9,6 @@ def nativeDir = new File(tree, 'android-project/app/src/main/libs')
 def rom = file(providers.gradleProperty('cartridge').get())
 def platformJava = tasks.register('stagePlatformJava', Sync) {
     from(new File(tree, 'android-project/app/src/main/java')) { include 'org/libsdl/app/**' }
-    from(rootProject.file('../../src')) {
-        include 'org/jiangc/bc/input/ControllerManager.java', 'org/jiangc/bc/input/ControllerProfile.java',
-                'org/jiangc/bc/input/InputHub.java'
-    }
     into layout.buildDirectory.dir('generated/platform-java')
 }
 def validateRuntime = tasks.register('validateRuntime') {
@@ -25,12 +21,11 @@ def validateRuntime = tasks.register('validateRuntime') {
     }
 }
 
-def stage = tasks.register('stageCartridge', Copy) {
+def stage = tasks.register('stageCartridge', Sync) {
     dependsOn validateRuntime
     from(rootProject.file('../../LICENSE')) { into 'licenses' }
     from(rootProject.file('../cartridge/NOTICE')) { into 'licenses' }
     from(rootProject.file('../Menu-Font-LICENSE.txt')) { into 'licenses' }
-    from(rootProject.file('../cartridge/save-compatibility.tsv'))
     from rom
     filesMatching(rom.name) { name = 'game.nes' }
     from(new File(tree, 'COPYING')) { into 'licenses/MAME' }
@@ -42,12 +37,9 @@ def stage = tasks.register('stageCartridge', Copy) {
     }
 }
 
+dependencies { testImplementation 'junit:junit:4.13.2' }
+
 android {
-    // The upgrade test signs its previous APK with the same disposable key as these builds.
-    def testKey = providers.environmentVariable('BATTLECITY_TV_TEST_KEYSTORE').orNull
-    if (testKey) {
-        signingConfigs.debug.storeFile = file(testKey)
-    }
     namespace 'org.jiangc.bc.runtime'
     compileSdk 34
     ndkVersion '28.2.13676358'
@@ -72,8 +64,8 @@ android {
         applicationId 'org.jiangc.bc.runtime'
         minSdk 34
         targetSdk 34
-        versionCode 1
-        versionName '0.1'
+        versionCode 3
+        versionName '2.1.0'
         ndk { abiFilters abi }
     }
     sourceSets.main {

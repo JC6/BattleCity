@@ -1,6 +1,6 @@
 # Battle City 复刻验收记录
 
-对照目标为 Nintendo Switch 英文合集《NAMCO MUSEUM ARCHIVES Volume 2》内的 Battle City。卡带使用 C 和 6502 汇编，构建脚本将项目的像素图、字体和图块转换成 NES 图形数据，35 张地图与出敌顺序取自仓库关卡表。卡带采用 iNES mapper 0、32 KiB PRG、8 KiB CHR 和两个 NES 手柄端口。Web 与 Android TV 封装使用同一卡带和 MAME 修订版。[任天堂 Switch 商店](https://www.nintendo.com/en-gb/Games/Nintendo-Switch-download-software/NAMCO-MUSEUM-ARCHIVES-Volume-2-1800373.html) · [关卡数据](../../web/src/data/original.ts) · [第三方声明](../../THIRD_PARTY_NOTICES.md)
+对照目标为 Nintendo Switch 英文合集《NAMCO MUSEUM ARCHIVES Volume 2》内的 Battle City。卡带使用 C 和 6502 汇编，构建脚本将项目的像素图、字体和图块转换成 NES 图形数据，35 张地图与出敌顺序取自仓库关卡表。卡带采用 iNES mapper 5（MMC5）、32 KiB PRG、16 KiB CHR 和两个 NES 手柄端口。Web 与 Android TV 封装使用同一卡带和 MAME 修订版。[任天堂 Switch 商店](https://www.nintendo.com/en-gb/Games/Nintendo-Switch-download-software/NAMCO-MUSEUM-ARCHIVES-Volume-2-1800373.html) · [关卡数据](stages.json) · [第三方声明](../../THIRD_PARTY_NOTICES.md)
 
 本轮核验了出生闪光、护盾、四个方向的炮弹、基地失守后的三条结局及核心连续回退。离线报告包含逐帧对照、两段可播放的结束音乐和实际输出的时钟数据。[本轮详细记录](switch-comparison.md) · [离线报告](../../build/battlecity/Switch-Runtime-Comparison.html)
 
@@ -29,7 +29,7 @@ Construction 提供 14 种图块组合。退出编辑后选择单人或双人，
 
 红白机版的声音和敌车行为另有程序级对照。敌车在关卡初期随机选择方向，中段按槽位追击玩家，后段转向基地。普通敌车交替移动，高速车逐次移动。撞墙后会等待或掉头。开火独立于移动，每辆可行动的敌车每次更新都有一次低五位为零的判定，同时只能保有一发在途炮弹。闪烁敌车掉落道具时，八个等权位置中星星与手雷各占两个，其余四种各占一个。该参考仓库热度低于 2,000 stars，采用它是因为能定位转向、掉落和音频的具体程序指令。它仅用于研究，构建与运行均不需要下载。[固定修订的 Battle City 程序](https://github.com/cyneprepou4uk/NES-Games-Disassembly/tree/df2c8e55e7f13e5792482527db9e7c9e4a84c6e1/Battle%20City)
 
-卡带在每个 NES 垂直消隐期更新两个方波声道、三角波声道和噪声声道。测试逐个触发全部 27 条有效音轨，按视频帧、声道、寄存器及写入值计算摘要，与独立译码的红白机记录比对。开场的三个声部覆盖到第 266 帧，两个引擎循环各观察 601 帧。实际对局另测开场时浏览器输出的 PCM 波形。游戏结束音乐为 109 帧，最高分演出为 461 帧。[音轨表](../../web/src/platform/audio-cues.ts) · [独立寄存器基准](../../web/tests/platform/audio-driver.test.ts) · [卡带回归脚本](../../tests/nes/audio.lua)
+卡带在每个 NES 垂直消隐期更新两个方波声道、三角波声道和噪声声道。测试逐个触发全部 27 条有效音轨，按视频帧、声道、寄存器及写入值计算摘要，与独立译码的红白机记录比对。开场的三个声部覆盖到第 266 帧，两个引擎循环各观察 601 帧。实际对局另测开场时浏览器输出的 PCM 波形。游戏结束音乐为 109 帧，最高分演出为 461 帧。[音轨表](audio-cues.json) · [独立寄存器基准](../../tests/nes/fixtures/audio.csv) · [卡带回归脚本](../../tests/nes/audio.lua)
 
 在 1280×720 的成品浏览器截图中实测到，第一关黑色战场左右边界为 x=292、937，上下边界为 y=83、636，和任天堂原图相同。测量使用零起点像素坐标。
 
@@ -128,7 +128,7 @@ grep -Fx BATTLECITY_GAME_OK "$work/result.log"
 
 ```sh
 (cd "$work" && BATTLECITY_LABELS="$repo/build/battlecity/game.lbl" \
-  BATTLECITY_GOLDENS="$repo/web/tests/platform/audio-driver.test.ts" SDL_VIDEODRIVER=dummy \
+  BATTLECITY_GOLDENS="$repo/tests/nes/fixtures/audio.csv" SDL_VIDEODRIVER=dummy \
   mame nes -cart "$repo/build/battlecity/game.nes" -video none -sound none -skip_gameinfo \
   -nothrottle -seconds_to_run 120 -autoboot_delay 0 -autoboot_script "$repo/tests/nes/audio.lua") >"$work/audio.log" 2>&1
 grep -F 'BATTLECITY_AUDIO_OK 27 full APU register traces' "$work/audio.log"
