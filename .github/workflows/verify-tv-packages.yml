@@ -27,7 +27,7 @@ jobs:
           mkdir -p verification
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$tested" --jq '{id,head_sha,html_url}' > verification/source.json
           echo "run=$tested" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.source.outputs.run }}
@@ -60,7 +60,7 @@ jobs:
                           digest = hashlib.file_digest(stream, 'sha256').hexdigest()
                       csvout.writerow([folder, apk.name, digest, certificate])
                   assert len(certs) == 1, folder
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: television-signatures
           path: verification/

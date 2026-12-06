@@ -25,13 +25,13 @@ jobs:
           source_run="${DISPATCH_RUN:-${GITHUB_REF_NAME##*-}}"
           [[ "$source_run" =~ ^[0-9]+$ ]]
           echo "run=$source_run" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           run-id: ${{ steps.source.outputs.run }}
           github-token: ${{ github.token }}
           name: game-tv-emulator
           path: deliverable
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           run-id: ${{ steps.source.outputs.run }}
           github-token: ${{ github.token }}
@@ -66,7 +66,7 @@ jobs:
           sha256sum deliverable/tv-emulator{,-candidate}.apk build/shared/game.nes > build/live-readback/tested-sha256.txt
           bash tests/nes/television-avd.sh deliverable/tv-emulator-candidate.apk build/shared/game.lbl build/live-readback --suite pipeline
           PYTHONPATH=tests/nes python3 -c "from tv_release_gate import pipeline_pass; from pathlib import Path; assert pipeline_pass(Path('build/live-readback/pipeline'))"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: live-readback

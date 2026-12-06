@@ -57,18 +57,18 @@ jobs:
           echo "tested=$TESTED" >> "$GITHUB_OUTPUT"
           echo "previous=$PREVIOUS" >> "$GITHUB_OUTPUT"
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.runs.outputs.tested }}
           path: inputs/current
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.runs.outputs.previous }}
           name: web-clock-and-endings
           path: inputs/previous/web-clock-and-endings
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.runs.outputs.previous }}
@@ -115,7 +115,7 @@ jobs:
           if [[ "$MENU_CHECK" == retained ]]; then options+=(--retained-menu); fi
           python3 tools/package-switch-acceptance.py inputs/current inputs/previous delivery "${options[@]}" --identity "$REVISION / $TESTED (baseline $PREVIOUS)"
           (cd delivery && sha256sum -c SHA256SUMS)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: switch-acceptance
@@ -125,7 +125,7 @@ jobs:
             delivery/Switch-TV-Measurements.zip
             delivery/menu-sizes.csv
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: switch-acceptance-manifest
