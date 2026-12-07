@@ -1,4 +1,4 @@
-plugins { id 'com.android.application' version '8.6.1' }
+plugins { id 'com.android.application' version '9.5.3' }
 
 def tree = file(providers.gradleProperty('mameTree').get())
 def abi = providers.gradleProperty('runtimeAbi').getOrElse('arm64-v8a')
@@ -9,7 +9,7 @@ def nativeDir = new File(tree, 'android-project/app/src/main/libs')
 def rom = file(providers.gradleProperty('cartridge').get())
 def platformJava = tasks.register('stagePlatformJava', Sync) {
     from(new File(tree, 'android-project/app/src/main/java')) { include 'org/libsdl/app/**' }
-    into layout.buildDirectory.dir('generated/platform-java')
+    destinationDirectory.set(layout.buildDirectory.dir('generated/platform-java'))
 }
 def validateRuntime = tasks.register('validateRuntime') {
     doLast {
@@ -30,27 +30,28 @@ def stage = tasks.register('stageCartridge', Sync) {
     filesMatching(rom.name) { name = 'game.nes' }
     from(new File(tree, 'COPYING')) { into 'licenses/MAME' }
     from(new File(tree, 'docs/legal')) { into 'licenses/MAME' }
-    into layout.buildDirectory.dir('generated/cartridge')
+    destinationDirectory.set(layout.buildDirectory.dir('generated/cartridge'))
     doLast {
         def digest = java.security.MessageDigest.getInstance('SHA-256').digest(rom.bytes)
-        new File(destinationDir, 'cartridge.id').text = digest.encodeHex().toString()
+        new File(destinationDirectory.get().asFile, 'cartridge.id').text = digest.encodeHex().toString()
     }
 }
 
 dependencies { testImplementation 'junit:junit:4.13.2' }
 
 android {
-    namespace 'org.jiangc.bc.runtime'
-    compileSdk 34
-    ndkVersion '28.2.13676358'
+    namespace = 'org.jiangc.bc.runtime'
+    compileSdk = 34
+    enableKotlin = false
+    ndkVersion = '28.2.13676358'
     if (System.getenv('ANDROID_NDK_HOME')) {
-        ndkPath System.getenv('ANDROID_NDK_HOME')
+        ndkPath = System.getenv('ANDROID_NDK_HOME')
     }
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { buildConfig true }
+    buildFeatures { buildConfig = true }
     buildTypes {
         candidate {
             initWith debug
@@ -61,23 +62,17 @@ android {
     defaultConfig {
         buildConfigField 'boolean', 'TV_SURFACE', 'false'
         buildConfigField 'boolean', 'NATIVE_GAME_BUFFER', (abi == 'armeabi-v7a').toString()
-        applicationId 'org.jiangc.bc.runtime'
-        minSdk 34
-        targetSdk 34
-        versionCode 3
-        versionName '2.1.0'
-        ndk { abiFilters abi }
+        applicationId = 'org.jiangc.bc.runtime'
+        minSdk = 34
+        targetSdk = 34
+        versionCode = 3
+        versionName = '2.1.0'
+        ndk { abiFilters.add(abi) }
     }
-    sourceSets.main {
-        java.srcDir layout.buildDirectory.dir('generated/platform-java')
-        jniLibs.srcDir nativeDir
-        assets.srcDir layout.buildDirectory.dir('generated/cartridge')
-    }
+    sourceSets.main.jniLibs.srcDir(nativeDir)
 }
 
-tasks.configureEach { task ->
-    if (task.name == 'preBuild') task.dependsOn platformJava
-    if (task.name.startsWith('merge') && task.name.endsWith('Assets')) {
-        task.dependsOn stage
-    }
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    variant.sources.java.addGeneratedSourceDirectory(platformJava) { it.destinationDirectory }
+    variant.sources.assets.addGeneratedSourceDirectory(stage) { it.destinationDirectory }
 }

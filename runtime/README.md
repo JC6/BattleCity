@@ -25,7 +25,7 @@ bash tools/build-mame-runtime.sh android
 
 Web requires an activated Emscripten 6.0.2 SDK and a native C++ build environment. Serve `build/mame-runtime/web/site/` over HTTP. Start activates the canvas and browser audio. Player 1 uses WASD, J and K. Player 2 uses arrows, N and M. Enter and right Shift map to Start and Select. The browser entry mounts IndexedDB-backed storage before starting the core.
 
-Android requires JDK 17, Gradle 8.7, SDK platform 34, NDK r28c, and SDL 3.4.12 built for the selected ABI. Set `ANDROID_NDK_HOME` to the NDK and `SDL_INSTALL_ROOT` to the matching SDL installation containing headers, the shared library and `sdl3.pc`. The [Android build workflow](../.github/workflows/mame-runtime.yml) applies the pre-swap readback hook and builds SDL with `ANDROID_PLATFORM=android-34` and `ANDROID_ABI` set to the target ABI.
+Android requires JDK 17, Gradle 9.9.3, Android Gradle Plugin 9.5.3, SDK Platform 34, Build Tools 36.0.0, NDK r28c, and SDL 3.4.12 built for the selected ABI. Set `ANDROID_NDK_HOME` to the NDK and `SDL_INSTALL_ROOT` to the matching SDL installation containing headers, the shared library and `sdl3.pc`. The [Android build workflow](../.github/workflows/mame-runtime.yml) applies the pre-swap readback hook and builds SDL with `ANDROID_PLATFORM=android-34` and `ANDROID_ABI` set to the target ABI.
 
 The default ARM64 build writes its APK under `runtime/android/build/outputs/apk/debug/`. For a 32-bit ARM television, set `BATTLECITY_ANDROID_ABI=armeabi-v7a` and use the APK under `runtime/android/build/armeabi-v7a/outputs/apk/debug/`. Both packages include the same cartridge and keep state and configuration under the application's private files directory.
 

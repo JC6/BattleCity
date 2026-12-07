@@ -39,9 +39,9 @@ jobs:
           import csv, hashlib, os, re, subprocess
           from pathlib import Path
           sdk = Path(os.environ['ANDROID_HOME'])
-          signer = sdk / 'build-tools/34.0.0/apksigner'
+          signer = sdk / 'build-tools/36.0.0/apksigner'
           if not signer.is_file():
-              subprocess.run([sdk / 'cmdline-tools/latest/bin/sdkmanager', 'build-tools;34.0.0'], check=True)
+              subprocess.run([sdk / 'cmdline-tools/latest/bin/sdkmanager', 'build-tools;36.0.0'], check=True)
           root = Path('packages')
           with Path('verification/apk-signatures.csv').open('w', newline='') as output:
               csvout = csv.writer(output)

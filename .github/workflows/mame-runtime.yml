@@ -268,13 +268,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         if: matrix.platform == 'android'
         with:
-          gradle-version: '8.7'
+          gradle-version: '9.9.3'
           cache-provider: basic
+          cache-read-only: ${{ github.ref != 'refs/heads/master' || matrix.abi != 'arm64-v8a' }}
       - name: Build Android TV
         if: matrix.platform == 'android'
         run: |
           exec > >(tee "$RUNNER_TEMP/battlecity-build.log") 2>&1
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" "ndk;28.2.13676358"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;36.0.0" "ndk;28.2.13676358"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           export SDL_INSTALL_ROOT="$RUNNER_TEMP/sdl3"
           mkdir -p "$SDL_INSTALL_ROOT/lib/pkgconfig"
@@ -323,11 +324,11 @@ jobs:
           if [[ "$BATTLECITY_ANDROID_ABI" != armeabi-v7a ]]; then
             candidate="deliverable/$PACKAGE_TARGET-candidate.apk"
             cp "$outputs/outputs/apk/candidate/BattleCityRuntime-candidate.apk" "$candidate"
-            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$candidate"
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$candidate"
             python3 tests/nes/package.py "$candidate" "build/shared/$CARTRIDGE.nes" --abi "$BATTLECITY_ANDROID_ABI"
           fi
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "$apk"
-          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$apk" | grep -Fx "sdkVersion:'34'"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -Fx "sdkVersion:'34'"
           python3 tests/nes/package.py "$apk" "build/shared/$CARTRIDGE.nes" --abi "$BATTLECITY_ANDROID_ABI"
       - uses: actions/upload-artifact@v7
         with:
