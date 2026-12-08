@@ -1,10 +1,34 @@
 """Check the cartridge and its persistent-state identity in a deliverable."""
 import argparse
+import gzip
+import json
+import re
 import subprocess
 from hashlib import sha256
 from pathlib import Path
 from struct import unpack_from
 from zipfile import ZipFile
+
+
+def web_core(package, html):
+    match = re.search(r'<script type="application/json" id="core-manifest">([^<]+)</script>', html)
+    assert match, 'Web core manifest missing'
+    core = json.loads(match[1])
+    assert core['partSize'] == 512 * 1024 and core['size'] > 0
+    names = [f'core/{digest}.bin' for digest in core['parts']]
+    assert set(names) == {name for name in package.namelist() if name.startswith('core/')}
+    assert not any(name.endswith('.wasm') for name in package.namelist()), 'Duplicate raw Web core'
+    compressed = bytearray()
+    for name, digest in zip(names, core['parts']):
+        part = package.read(name)
+        assert sha256(part).hexdigest() == digest, name
+        assert len(part) == min(core['partSize'], core['size'] - len(compressed)) and part, name
+        compressed.extend(part)
+    assert len(compressed) == core['size'], 'Incomplete compressed Web core'
+    wasm = gzip.decompress(compressed)
+    assert sha256(wasm).hexdigest() == core['sha256'], 'Reconstructed Web core differs from compiler output'
+    return wasm
+
 
 def verify(archive, cartridge):
     contents = cartridge.read_bytes()
@@ -42,7 +66,7 @@ def verify(archive, cartridge):
             # Binaryen can omit zero-filled ranges from the module's data segments.
             # Read the initialized linear memory using the same WebAssembly semantics as the browser.
             subprocess.run(['node', str(Path(__file__).with_name('package-web.cjs')), str(cartridge)],
-                           input=package.read('battlecity.wasm'), check=True)
+                           input=web_core(package, html), check=True)
     print(f'{archive.name} embeds {identity}')
 
 

@@ -93,11 +93,7 @@ else
     rm -f "$tree/battlecity.html"
     emmake make -C "$tree" asmjs REGENIE=1 "${flags[@]}" \
         "LDOPTS=-sGROWABLE_ARRAYBUFFERS=0 --pre-js $repo/runtime/browser/storage.js -lidbfs.js --embed-file $rom@/game.nes --embed-file $repo/runtime/browser/keyboard.cfg@/keyboard.cfg"
-    mkdir -p "$out/site/licenses/MAME"
-    cp "$tree/COPYING" "$tree"/docs/legal/* "$out/site/licenses/MAME/"
-    cp "$repo/LICENSE" "$repo/runtime/cartridge/NOTICE" "$repo/runtime/Menu-Font-LICENSE.txt" "$out/site/licenses/"
-    cp "$tree/battlecity.js" "$tree/battlecity.wasm" "$repo/runtime/browser/title.png" "$repo/runtime/android/src/main/res/drawable-xhdpi/game_icon.png" "$repo/runtime/android/src/main/res/drawable-nodpi/"battle_{surround,stars,symbols}.jpg "$out/site/"
-    cartridge_hash=$(sha256sum < "$rom")
-    sed -e "s/@CARTRIDGE_SHA256@/${cartridge_hash%% *}/g" "$repo/runtime/browser/index.html" > "$out/site/index.html"
-    (cd "$out/site" && python3 -m zipfile -c "$out/battlecity-web.zip" index.html title.png game_icon.png battlecity.js battlecity.wasm battle_{surround,stars,symbols}.jpg licenses)
+    python3 "$repo/tools/package-web-runtime.py" "$tree" "$rom" "$out/battlecity-web.zip"
+    rm -rf -- "$out/site/core" "$out/site/battlecity.wasm"
+    python3 -m zipfile -e "$out/battlecity-web.zip" "$out/site"
 fi

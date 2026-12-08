@@ -204,6 +204,7 @@ jobs:
             node tests/nes/browser-replay.cjs http://127.0.0.1:8765/
           else
             set -o pipefail
+            node tests/nes/browser-download.cjs "$RUNNER_TEMP/web-site"
             clock_status=0
             mkdir -p build/web-observations
             for engine in chromium webkit; do

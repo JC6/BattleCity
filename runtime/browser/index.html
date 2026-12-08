@@ -22,6 +22,7 @@ button:focus-visible{outline:2px solid #ffd04c;outline-offset:2px}
 #start,#loading{position:fixed;z-index:1;bottom:2vh;left:50%;transform:translateX(-50%);white-space:nowrap}
 #loading{background:#141519;padding:.35em .8em}
 </style><main><div id="display"><canvas width="320" height="240" hidden id="canvas" tabindex="0"></canvas><img id="title" alt="Battle City" src="title.png"></div><button id="start">Press Enter to start</button><span id="loading" role="status" hidden>Loading game…</span><div id="notice" hidden><output id="status"></output><button id="dismiss" hidden>Dismiss</button></div><div id="hold" role="status" hidden>Paused · Press Enter to resume</div></main>
+<script type="application/json" id="core-manifest">@CORE_MANIFEST@</script>
 <script>
 if (/^zh(?:-|$)/i.test(navigator.language)) document.title = "坦克大战";
 const screenElement = document.querySelector("canvas");
@@ -43,8 +44,17 @@ dismiss.onclick = () => {
   (startButton.hidden ? screenElement : startButton).focus();
 };
 function ready() {
-  document.getElementById("title").hidden = true;
-  document.getElementById("loading").hidden = true;
+  // MAME calls ready before its first SDL software frame reaches the canvas.
+  function showFrame() {
+    const pixels = Module.SDL3?.image?.data;
+    if (!pixels?.some((value, index) => index % 4 !== 3 && value > 0)) {
+      requestAnimationFrame(showFrame);
+      return;
+    }
+    document.getElementById("title").hidden = true;
+    loading.hidden = true;
+  }
+  requestAnimationFrame(showFrame);
 }
 var Module = {
   screenMode(requested) {
@@ -88,12 +98,13 @@ try {
   if (Number.isInteger(saved) && saved >= 0 && saved <= 3)
     document.getElementById("display").dataset.mode = String(saved);
 } catch {}
-const startButton = document.querySelector("button");
+const startButton = document.getElementById("start");
+const loading = document.getElementById("loading");
 const heldKeys = new Map();
 const releasedOnBlur = new Set();
 let swallowEnter = false;
 function startupError(message) {
-  document.getElementById("loading").hidden = true;
+  loading.hidden = true;
   report(message, true);
 }
 function interrupt() {
@@ -153,18 +164,109 @@ window.addEventListener("keyup", event => {
     event.preventDefault(); event.stopImmediatePropagation(); swallowEnter = false;
   }
 }, true);
+const core = JSON.parse(document.getElementById("core-manifest").textContent);
+const parts = core.parts.map((hash, index) => ({
+  hash, size: Math.min(core.partSize, core.size - index * core.partSize), received: 0, bytes: null, attempts: 0
+}));
+function updateProgress() {
+  if (loading.hidden) return;
+  const received = parts.reduce((sum, part) => sum + part.received, 0);
+  loading.textContent = `Loading game… ${(received / 1e6).toFixed(2)} / ${(core.size / 1e6).toFixed(2)} MB`;
+}
+async function fetchPart(part) {
+  const controller = new AbortController();
+  let timer;
+  function resetTimeout() {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), 20000);
+  }
+  resetTimeout();
+  try {
+    const response = await fetch(`core/${part.hash}.bin`, {
+      signal: controller.signal, cache: part.attempts++ ? "reload" : "force-cache"
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const reader = response.body.getReader();
+    const bytes = new Uint8Array(part.size);
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      if (!value.length) continue;
+      resetTimeout();
+      bytes.set(value, part.received);
+      part.received += value.length;
+      updateProgress();
+    }
+    if (part.received !== part.size) throw new Error("Incomplete download");
+    if (window.crypto?.subtle) {
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+      if (Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") !== part.hash)
+        throw new Error("Damaged download");
+    }
+    part.bytes = bytes;
+  } catch (error) {
+    controller.abort();
+    part.received = 0;
+    updateProgress();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+let downloads;
+function downloadCore() {
+  if (downloads) return downloads;
+  const pending = parts.filter(part => !part.bytes);
+  async function worker() {
+    while (pending.length) {
+      const part = pending.shift();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try { await fetchPart(part); break; }
+        catch (error) { console.warn("Game download", part.hash, error); }
+      }
+    }
+  }
+  downloads = Promise.all(Array.from({length: Math.min(3, pending.length)}, worker)).then(() => {
+    downloads = null;
+    return parts.every(part => part.bytes);
+  });
+  return downloads;
+}
+function offerRetry() {
+  loading.hidden = true;
+  startButton.textContent = "Press Enter to retry";
+  startButton.hidden = false;
+  startButton.focus();
+}
 startButton.focus();
-startButton.onclick = function () {
+downloadCore().then(ok => { if (!ok && !startButton.hidden) offerRetry(); });
+startButton.onclick = async function () {
+  if (this.hidden) return;
+  this.hidden = true;
   const Audio = window.AudioContext || window.webkitAudioContext;
-  if (Audio) {
+  if (Audio && !Module.gameAudioContext) {
     Module.gameAudioContext = new Audio();
     Module.arguments.push("-samplerate", String(Module.gameAudioContext.sampleRate));
     Module.gameAudioContext.resume().catch(() => report("Audio could not start. Reload the page to retry.", true));
   }
-  this.hidden = true;
-  document.getElementById("loading").hidden = false;
+  loading.hidden = false;
+  updateProgress();
   screenElement.hidden = false;
   screenElement.focus();
+  if (!await downloadCore()) { offerRetry(); return; }
+  loading.textContent = "Starting game…";
+  Module.instantiateWasm = async (imports, receive) => {
+    try {
+      const stream = new Blob(parts.map(part => part.bytes)).stream().pipeThrough(new DecompressionStream("gzip"));
+      parts.forEach(part => { part.bytes = null; });
+      const response = new Response(stream, {headers: {"Content-Type": "application/wasm"}});
+      const {instance} = await WebAssembly.instantiateStreaming(response, imports);
+      receive(instance);
+    } catch (error) {
+      console.error(error);
+      Module.onAbort();
+    }
+  };
   const script = document.createElement("script");
   script.src = "battlecity.js";
   script.onerror = () => startupError("Could not load the game engine. Reload the page to retry.");

@@ -11,7 +11,7 @@ Web 与 Android TV 共用一张由 cc65 编译的 NES 卡带，运行在同一�
 
 Android TV 2.1.0（版本代码 3）在中文桌面显示「坦克大战」，其他语言显示 Battle City。Android 14 的 32 位电视应下载 GitHub Actions 中的 `game-tv-armeabi-v7a` 附件，解压后安装 `tv-armeabi-v7a.apk`。覆盖安装需要安装包签名一致。
 
-Web 版下载 `game-web`，解压其中的 `BattleCity-Web.zip` 并通过 HTTP 打开。按 Enter 启动，WASD 移动，J 或 K 开火。游戏与系统菜单保留英文。Android TV 支持通用手柄、Switch Pro 和配对 Joy-Con。
+Web 版下载 `game-web`，解压其中的 `BattleCity-Web.zip` 并通过 HTTP 打开。页面打开后会预下载游戏，按 Enter 即可启动。下载中断后，若出现 `Press Enter to retry`，按 Enter 会接着下载缺少的分片。WASD 移动，J 或 K 开火。游戏与系统菜单保留英文。Android TV 支持通用手柄、Switch Pro 和配对 Joy-Con。
 
 ## 操作
 
