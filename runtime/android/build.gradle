@@ -1,10 +1,7 @@
 plugins { id 'com.android.application' version '9.5.3' }
 
 def tree = file(providers.gradleProperty('mameTree').get())
-def abi = providers.gradleProperty('runtimeAbi').getOrElse('arm64-v8a')
-if (abi != 'arm64-v8a') {
-    layout.buildDirectory.set(file("build/" + abi))
-}
+def abi = 'armeabi-v7a'
 def nativeDir = new File(tree, 'android-project/app/src/main/libs')
 def rom = file(providers.gradleProperty('cartridge').get())
 def platformJava = tasks.register('stagePlatformJava', Sync) {
@@ -51,17 +48,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { buildConfig = true }
-    buildTypes {
-        candidate {
-            initWith debug
-            matchingFallbacks = ['debug']
-            buildConfigField 'boolean', 'TV_SURFACE', 'true'
-        }
-    }
     defaultConfig {
-        buildConfigField 'boolean', 'TV_SURFACE', 'false'
-        buildConfigField 'boolean', 'NATIVE_GAME_BUFFER', (abi == 'armeabi-v7a').toString()
         applicationId = 'org.jiangc.bc.runtime'
         minSdk = 34
         targetSdk = 34

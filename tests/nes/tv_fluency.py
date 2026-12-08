@@ -1,4 +1,4 @@
-"""Compare the ARMv7 TV package and its rollback on a dedicated Android 14 TV."""
+"""Measure the packaged game and audio on a dedicated Android 14 TV."""
 import argparse
 import gzip
 import json
@@ -12,11 +12,9 @@ import television as tv
 from tv_presentation import surface_receipts
 
 
-MODES = ('previous', 'full-software', 'native-software', 'native-egl')
 SCENES = ('opening', 'battle', 'explosions')
-FILES = ('nes.ini', 'tv-fluency.lua', 'tv-fixed', 'tv-stress', 'tv-low-buffer', 'tv-profile.jsonl', 'tv-warm',
-         'tv-fluency-clock.jsonl', 'tv-fluency.wav', 'tv-core-only')
-EGL_LOGS = ('tv-window.txt', 'tv-frame-map.csv', 'tv-hints.csv', 'tv-present.csv', 'tv-boundaries.csv')
+FILES = ('nes.ini', 'tv-fluency.lua', 'tv-fixed', 'tv-stress', 'tv-warm',
+         'tv-fluency-clock.jsonl', 'tv-fluency.wav')
 TRACE = '/data/misc/perfetto-traces/battlecity-fluency.pftrace'
 
 
@@ -26,8 +24,20 @@ def write(name, data):
 
 def fixture(labels, directory, scene):
     # Use the regular Start edges and record the same battlefield RAM at frame 560.
-    lua = tv.render_fixture(labels, directory, 560)
     addr = {key: int(value, 16) for value, key in re.findall(r'^al (\w+) \._(\w+)$', labels.read_text(), re.M)}
+    lua = Path(__file__).with_name('clock-input.lua').read_text() + f"""
+local ram = manager.machine.devices[":maincpu"].spaces.program
+local frame = 0
+fluency_marker = emu.add_machine_frame_notifier(function()
+    frame = frame + 1
+    if frame ~= 560 then return end
+    local hash = 0
+    for address=0,2047 do hash = (hash * 33 + ram:read_u8(address)) & 0xffffffff end
+    local file = assert(io.open("{directory}/tv-fixed", "w"))
+    file:write(string.format("560,%d,%08x", ram:read_u8({addr['mode']}), hash))
+    file:close()
+end)
+"""
     if scene == 'explosions':
         lua += f'\nlocal mode_address={addr["mode"]}\nlocal tank_address={addr["tanks"]}\n'
         lua += f'local stress_path="{directory}/tv-stress"\n' + Path(__file__).with_name('tv-blast-load.lua').read_text()
@@ -101,26 +111,12 @@ def game_buffer():
     raise RuntimeError('No active game SurfaceView buffer')
 
 
-def measure(mode, scene, labels, directory, out, production_clock, previous_native_buffer=False):
+def measure(scene, labels, directory, out):
     tv.adb('shell', 'am', 'force-stop', tv.PACKAGE)
-    small = mode.startswith('native-') or mode == 'core-only' or (mode == 'previous' and previous_native_buffer)
-    if mode == 'core-only':
-        write('tv-core-only','1')
-    if mode == 'full-software':
-        write('tv-low-buffer', '0')
-    if mode in ('native-egl','native-window'):
-        write('tv-low-buffer', '1')
-    config = f'autoboot_delay 0\nautoboot_script {directory}/tv-fluency.lua\nframeskip 0\nautoframeskip 0\n'
-    renderer = {'full-software': 'none', 'native-egl': 'egl-tv', 'native-window': 'surface-tv'}.get(mode)
-    if renderer:
-        config += f'scalemode {renderer}\n'
+    config = f'autoboot_delay 0\nautoboot_script {directory}/tv-fluency.lua\nwavwrite {directory}/tv-fluency.wav\n'
+    profile = 'tv-fluency-clock.jsonl'
     lua = fixture(labels, directory, scene)
-    if production_clock:
-        profile = 'tv-fluency-clock.jsonl'
-        config += f'wavwrite {directory}/tv-fluency.wav\n'
-        lua += f'\nlocal directory="{directory}"\n' + Path(__file__).with_name('tv-fluency-clock.lua').read_text()
-    else:
-        profile = 'tv-profile.jsonl'
+    lua += f'\nlocal directory="{directory}"\n' + Path(__file__).with_name('tv-fluency-clock.lua').read_text()
     write('nes.ini', config)
     write('tv-fluency.lua', lua)
     write(profile, '')
@@ -132,32 +128,25 @@ def measure(mode, scene, labels, directory, out, production_clock, previous_nati
     tv.adb('shell', '-T', 'perfetto', '--txt', '-c', '-', '--detach=bc_fluency', '-o', TRACE, data=config)
     try:
         start_ns = round(float(tv.adb('shell', 'cat', '/proc/uptime').split()[0]) * 1e9)
-        size = game_buffer() if production_clock else None
+        size = game_buffer()
+        assert size == (256, 240), size
         previous = underruns(pid, out/'audio-start.txt')
         windows = []
         for i in range(1, 4):
             def read():
                 lines = tv.private('cat', 'files/'+profile).splitlines(keepends=True)
                 return [json.loads(s) for s in lines if s.endswith(b'\n')]
-            rows = tv.wait(read, lambda rows: len(rows) >= i, f'{mode}/{scene} window {i}', interval=3)
+            rows = tv.wait(read, lambda rows: len(rows) >= i, f'{scene} window {i}', interval=3)
             row = rows[i-1]
             assert row['run'] == i and row['wall'] >= 30 and row['samples'] and row['frames'], row
-            if size:
-                row['bufferWidth'], row['bufferHeight'] = size
-            else:
-                expected = {'native-egl':'android-egl-window', 'native-window':'window-surface',
-                            'core-only':'core-audio-only'}.get(mode, 'software')
-                fallback = mode in ('native-egl','native-window') and row['driver'] == 'software'
-                assert row['driver'] == expected or fallback, row
-                row['softwareFallback'] = fallback
-            assert ((row['bufferWidth'], row['bufferHeight']) == (256,240)) == small, row
+            row['bufferWidth'], row['bufferHeight'] = size
             tracks = underruns(pid, out/f'audio-{i}.txt')
             delta = (sum(tracks.values())-sum(previous.values())
                      if tracks and tracks.keys() == previous.keys() else None)
             previous = tracks
             row.update(gameSpeed=row['emu']/row['wall'], pcmSpeed=row['samples']/row['sampleRate']/row['wall'],
                        trackUnderrunDelta=delta)
-            print(mode, scene, i, round(row['gameSpeed'], 4), round(row['pcmSpeed'], 4), delta, flush=True)
+            print(scene, i, round(row['gameSpeed'], 4), round(row['pcmSpeed'], 4), delta, flush=True)
             windows.append(row)
     finally:
         tv.adb('shell', 'perfetto', '--attach=bc_fluency', '--stop', check=False)
@@ -174,60 +163,46 @@ def measure(mode, scene, labels, directory, out, production_clock, previous_nati
         row['medianFrameMs'] = statistics.median(gaps) if gaps else None
         row['p95FrameMs'] = gaps[math.ceil(.95*len(gaps))-1] if gaps else None
         row['longestFrameMs'] = max(gaps, default=None)
-        if mode != 'core-only' and not gaps:
-            raise RuntimeError(f'No usable display receipts in {mode}/{scene} window {i+1}')
+        if not gaps:
+            raise RuntimeError(f'No usable display receipts in {scene} window {i+1}')
         row['realtime'] = 0.99 <= row['gameSpeed'] <= 1.01 and 0.99 <= row['pcmSpeed'] <= 1.01
     if scene == 'explosions':
         assert int(tv.private('cat','files/tv-stress')) >= 720
-    return {'mode': mode, 'scene': scene, 'battle': marker,
-            'audioSource': 'cartridge WAV' if production_clock else 'OSD sink', 'windows': windows}
+    return {'scene': scene, 'battle': marker, 'audioSource': 'cartridge WAV', 'windows': windows}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for arg in ('apk', 'previous', 'labels', 'results'):
+    for arg in ('apk', 'labels', 'results'):
         parser.add_argument(arg, type=Path)
-    parser.add_argument('--mode', nargs='+', choices=(*MODES, 'native-window', 'core-only'), default=MODES)
     parser.add_argument('--scene', nargs='+', choices=SCENES, default=SCENES)
-    parser.add_argument('--production-clock', action='store_true',
-                        help='leave native profiling off and measure the game clock plus cartridge PCM')
-    parser.add_argument('--previous-native-buffer', action='store_true',
-                        help='expect the previous ARMv7 APK to use its native 256×240 game buffer')
     args = parser.parse_args()
-    if args.production_clock and 'core-only' in args.mode:
-        parser.error('core-only requires the native frame profiler')
     markers = set()
-    for mode in args.mode:
-        apk = args.previous if mode == 'previous' else args.apk
-        tv.adb('install','-r',str(apk))
-        folder = args.results/mode
-        folder.mkdir(parents=True, exist_ok=True)
-        tv.verify_install(apk, folder)
-        installed = json.loads((folder/'installed-package.json').read_text())
-        if installed['abi'] != 'armeabi-v7a':
-            raise ValueError(f"Expected the ARMv7 package, got {installed['abi']}")
-        tv.private('mkdir','-p','files')
-        directory = tv.private('pwd').decode().strip() + '/files'
-        for name in (*FILES, *EGL_LOGS):
-            if tv.private('ls','-d','files/'+name,check=False).strip() == ('files/'+name).encode():
-                raise RuntimeError('Use a clean TV test profile: found '+name)
-        for scene in args.scene:
-            out = folder/scene
-            out.mkdir(exist_ok=True)
-            (out/'result.json').unlink(missing_ok=True)
-            try:
-                result = measure(mode, scene, args.labels, directory, out, args.production_clock, args.previous_native_buffer)
-                markers.add(result['battle'])
-                assert len(markers) == 1, markers
-                (out/'result.json').write_text(json.dumps(result, indent=2)+'\n')
-            except Exception:
-                for name in ('tv-fixed', 'tv-warm', 'tv-profile.jsonl', 'tv-fluency-clock.jsonl'):
-                    (out/(name+'.last')).write_bytes(tv.private('cat','files/'+name,check=False))
-                raise
-            finally:
-                tv.adb('shell','am','force-stop',tv.PACKAGE)
-                tv.private('rm','-f',*['files/'+name for name in (*FILES, *EGL_LOGS)])
-                tv.adb('shell','rm','-f',TRACE)
+    tv.adb('install','-r',str(args.apk))
+    args.results.mkdir(parents=True, exist_ok=True)
+    tv.verify_install(args.apk, args.results)
+    tv.private('mkdir','-p','files')
+    directory = tv.private('pwd').decode().strip() + '/files'
+    for name in FILES:
+        if tv.private('ls','-d','files/'+name,check=False).strip() == ('files/'+name).encode():
+            raise RuntimeError('Use a clean TV test profile: found '+name)
+    for scene in args.scene:
+        out = args.results/scene
+        out.mkdir(exist_ok=True)
+        (out/'result.json').unlink(missing_ok=True)
+        try:
+            result = measure(scene, args.labels, directory, out)
+            markers.add(result['battle'])
+            assert len(markers) == 1, markers
+            (out/'result.json').write_text(json.dumps(result, indent=2)+'\n')
+        except Exception:
+            for name in ('tv-fixed', 'tv-warm', 'tv-fluency-clock.jsonl'):
+                (out/(name+'.last')).write_bytes(tv.private('cat','files/'+name,check=False))
+            raise
+        finally:
+            tv.adb('shell','am','force-stop',tv.PACKAGE)
+            tv.private('rm','-f',*['files/'+name for name in FILES])
+            tv.adb('shell','rm','-f',TRACE)
 
 
 if __name__ == '__main__':

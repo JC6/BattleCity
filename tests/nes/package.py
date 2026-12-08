@@ -6,11 +6,7 @@ from pathlib import Path
 from struct import unpack_from
 from zipfile import ZipFile
 
-# ELF class and machine type for Android's little-endian shared libraries.
-ELF_ABIS = {'armeabi-v7a': (1, 40), 'arm64-v8a': (2, 183), 'x86': (1, 3)}
-
-
-def verify(archive, cartridge, abi='arm64-v8a'):
+def verify(archive, cartridge):
     contents = cartridge.read_bytes()
     identity = sha256(contents).hexdigest()
     images = Path(__file__).resolve().parents[2] / 'runtime/android/src/main/res/drawable-nodpi'
@@ -31,13 +27,13 @@ def verify(archive, cartridge, abi='arm64-v8a'):
             assert package.read('assets/cartridge.id').decode() == identity, 'APK save identity differs'
             names = set(package.namelist())
             packaged_abis = {name.split('/')[1] for name in names if name.startswith('lib/') and name.endswith('.so')}
-            assert packaged_abis == {abi}, f'expected {abi}, got {packaged_abis}'
+            assert packaged_abis == {'armeabi-v7a'}, f'expected armeabi-v7a, got {packaged_abis}'
             for library in ['libmain.so', 'libSDL3.so', 'libc++_shared.so']:
-                with package.open(f'lib/{abi}/{library}') as stream:
+                with package.open(f'lib/armeabi-v7a/{library}') as stream:
                     header = stream.read(20)
                 assert len(header) == 20 and header[:4] == b'\x7fELF' and header[5] == 1, library
                 kind, machine = unpack_from('<HH', header, 16)
-                assert kind == 3 and (header[4], machine) == ELF_ABIS[abi], f'{library} is not a {abi} shared library'
+                assert kind == 3 and (header[4], machine) == (1, 40), f'{library} is not a 32-bit ARM shared library'
         else:
             html = package.read('index.html').decode()
             assert identity in html, 'Web save identity differs'
@@ -54,6 +50,5 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('archive', type=Path)
     parser.add_argument('cartridge', type=Path)
-    parser.add_argument('--abi', choices=ELF_ABIS, default='arm64-v8a')
     args = parser.parse_args()
-    verify(args.archive, args.cartridge, args.abi)
+    verify(args.archive, args.cartridge)

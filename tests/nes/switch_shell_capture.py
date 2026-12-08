@@ -235,7 +235,7 @@ def verify_player_axes(offsets):
 
 def report(cartridge, directory, receipt=None, barrels=None):
     from ending_parity import BASELINE, FIELDS, read_events
-    from native_window_report import picture, table
+    from runtime_report import picture, table
     rows=measure(cartridge,directory,receipt)
     rom=cartridge.read_bytes()
     if not barrels or not barrels.is_file():

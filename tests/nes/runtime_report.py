@@ -22,6 +22,11 @@ def inline(path, mime):
     return f'data:{mime};base64,'+base64.b64encode(path.read_bytes()).decode()
 
 
+def picture(path, caption):
+    label = escape(caption)
+    return f'<figure><img alt="{label}" src="{inline(path, "image/png")}"><figcaption>{label}</figcaption></figure>'
+
+
 def timeline(path):
     records=rows(path/'events.csv')
     def first(name,value=None):

@@ -1,9 +1,6 @@
 """Run the installed SDL/MAME TV app with two Android kernel gamepads (dedicated test device)."""
 import argparse
-import gzip
 import hashlib
-import math
-import shlex
 import json
 import os
 from pathlib import Path
@@ -13,7 +10,6 @@ import subprocess
 import time
 import wave
 from zipfile import ZipFile
-from tv_presentation import reconcile
 
 PACKAGE = 'org.jiangc.bc.runtime'
 ADB = os.environ.get('ADB', 'adb')
@@ -214,27 +210,6 @@ def screen_rgb(image, size):
                           input=image, capture_output=True, check=True).stdout
 
 
-def capture_moving_square(results, name, floor=False):
-    images=[]
-    for phase in range(4):
-        flag=f'files/tv-fixed-probe-{phase}'
-        wait(lambda: private('ls','-d',flag,check=False).strip(), lambda value:value==flag.encode(), flag)
-        # The swap may return before SurfaceFlinger presents the new image.
-        time.sleep(.25)
-        png=adb('exec-out','screencap','-p')
-        (results/f'{name}-marker-{phase}.png').write_bytes(png)
-        width,height=struct.unpack('>II',png[16:24])
-        images.append(screen_rgb(png,f'{width}:{height}'))
-        private('rm','-f',flag)
-    from tv_swap_report import marker_observation
-    observation=marker_observation(images,width,height)
-    if floor:
-        observation['rgbSha256']=[hashlib.sha256(rgb).hexdigest() for rgb in images]
-        # Require a large visible area in precisely the requested background colour.
-        observation['solidPixels']=sum(images[0][i:i+3]==bytes((0,64,128)) for i in range(0,len(images[0]),3))
-    (results/f'{name}-marker.json').write_text(json.dumps(observation,indent=2))
-
-
 def credits_title_y(image):
     # Only the collection title has saturated cyan lettering on a black page.
     rgb = screen_rgb(image, '320:180')
@@ -413,422 +388,11 @@ def return_from_home():
                            f'original PID={pid}, current PID={game_pid()}') from error
 
 
-def render_fixture(labels, directory, tick, freeze=False, scene=None, before_pause=False):
-    mode = int(re.search(r'^al (\w+) \._mode$', labels.read_text(), re.M)[1], 16)
-    controls = Path(__file__).with_name('clock-input.lua').read_text()
-    scenario = ''
-    if scene:
-        assert scene in ('firing','motion','blast')
-        names = ('tanks','shots','shot_fast','tread','ruined')
-        addresses = {key:int(value,16) for value,key in re.findall(r'^al (\w+) \._(\w+)$',labels.read_text(),re.M)}
-        definitions = ','.join(f'{key}={addresses[key]}' for key in names)
-        scenario = f'\nlocal scene="{scene}"\nlocal addr={{{definitions}}}\n' + Path(__file__).with_name('tv-scenes.lua').read_text()
-    scene_check = f"""
-    local ok,reason=pcall(verify_scene)
-    if not ok then
-        local output=assert(io.open("{directory}/tv-fixed","w"))
-        output:write("ERROR "..tostring(reason))
-        output:close()
-        emu.pause()
-        return
-    end""" if scene else ''
-    # MACHINE_NOTIFY_FRAME follows the OSD draw. Arm the *previous* notification
-    # so the requested frame goes through the normal gameplay renderer before
-    # emu.pause() appends its zero-alpha UI primitive.
-    arm = f'''
-    if frames == {tick-1} then
-        local file=assert(io.open("{directory}/tv-fixed","w"))
-        file:write("ARMED")
-        file:close()
-    end''' if before_pause else ''
-    receipt = f'''
-    local receipt=io.open("{directory}/tv-swap.ppm","rb")
-    if not receipt then
-        local file=assert(io.open("{directory}/tv-fixed","w"))
-        file:write("ERROR window did not capture the live frame")
-        file:close()
-        emu.pause()
-        return
-    end
-    receipt:close()''' if before_pause else ''
-    return controls + scenario + f"""
-local ram = manager.machine.devices[":maincpu"].spaces.program
-local frames = 0
-visual_fixture = emu.add_machine_frame_notifier(function()
-    frames = frames + 1
-    {'update_scene(frames)' if scene else ''}
-    {arm}
-    if frames ~= {tick} then return end
-    {receipt}
-    {scene_check}
-    local hash = 0
-    for address=0,2047 do hash = (hash * 33 + ram:read_u8(address)) & 0xffffffff end
-    local handle = assert(io.open("{directory}/tv-fixed", "w"))
-    handle:write(string.format("%d,%d,%08x", frames, ram:read_u8({mode}), hash))
-    handle:close()
-    {'emu.pause()' if freeze else ''}
-end)
-"""
-
-
-def compare_raster(base, other, w, h, width, height):
-    changed = outside = significant = largest = 0
-    x0, y0 = (w-width)//2, (h-height)//2
-    for i in range(0,len(base),3):
-        old,new = base[i:i+3],other[i:i+3]
-        if old==new: continue
-        changed += 1
-        diff = max(abs(a-b) for a,b in zip(old,new))
-        largest = max(largest,diff)
-        significant += diff>8
-        y,x = divmod(i//3,w)
-        outside += not (x0<=x<x0+width and y0<=y<y0+height)
-    return {'differentOutputPixels':changed,'deltaAbove8':significant,'differentWallpaperPixels':outside,
-            'maxChannelError':largest,'identical':changed==0}
-
-
-def calibration_grid(rgb, screen_width, xs, ys):
-    def sample(x, y):
-        offset=3*(ys[y]*screen_width+xs[x])
-        return rgb[offset:offset+3]
-    expected=('000000','ffffff','ff0000','00ff00','0000ff','cc7f35','456789','808080')
-    bars=[sample(16+i*32,40) for i in range(8)]
-    colour_error=max(abs(x-y) for a,b in zip(bars,expected) for x,y in zip(a,bytes.fromhex(b)))
-    # A white column every 17 source pixels gives 30 transitions across 256 pixels.
-    transitions=[]
-    for y in (145,160,175):
-        white=[min(sample(x,y))>220 for x in range(256)]
-        transitions.append(sum(a!=b for a,b in zip(white,white[1:])))
-    horizontal=sum(min(sample(7,y))>220 for y in range(140,218))
-    return {'bars':[b.hex() for b in bars],'largestColorError':colour_error,
-            'verticalTransitions':transitions,'whiteRowsIn78':horizontal,
-            'valid':colour_error<=8 and 30 in transitions and 5<=horizontal<=7}
-
-
-def record_render(results, labels, directory, write_private, scenes_only=False, prototype=False, held_out=False, formal=False, pipeline=False, sweep=False, presentation=False, floor=False, direct_check=False):
-    ini = (f'autoboot_delay 0\nautoboot_script {directory}/tv-observer.lua\n'
-           'autoframeskip 0\nframeskip 0\npause_brightness 1.0\n')
-    # A missing override exercises the installed candidate's packaged default.
-    modes = {'baseline':'none', 'gpu-full':'gpu-full', 'native':'native-tv',
-             'candidate':None, 'low-buffer':'surface-tv'}
-    if formal:
-        modes = {'candidate':None}
-    if prototype:
-        modes = {'core-battle':None, 'producer-battle':None}
-        visual_path=results.parent/'geometry'/'visual.json'
-        candidates=json.loads(visual_path.read_text())
-        eligible=[name for name,scenes in candidates.items() if name.startswith('scale') and all(
-            row['geometryMatched'] and row['differentCenters']==0 and row['differentWallpaperPixels']==0
-            and row['aboveRepeatNoise']==0 and row.get('calibration',{'valid':True})['valid']
-            for row in scenes.values()) and set(scenes)=={'calibration','corners','moving-633','blast-700'}]
-        for scene in ('battle','explosions'):
-            modes[scene]=None
-            for name in eligible:
-                modes[name+'-'+scene]=None
-    if presentation:
-        # Interleave variants to avoid assigning all early/late samples to the same driver.
-        variants=('plain','hinted')
-        modes={}
-        for repeat in range(3):
-            for case in ('producer','battle','explosions'):
-                for variant in (variants if repeat%2==0 else reversed(variants)):
-                    name=f'{case}-{variant}-{repeat+1}'
-                    if case=='explosions': name+='-explosions'
-                    modes[name]=None
-    if floor:
-        modes={f'producer-{variant}-{n}':None for n in (1,2,3)
-               for variant in (('cached','clear') if n%2 else ('clear','cached'))}
-    if direct_check:
-        modes={f'{scene}-uncached-{n}'+('-explosions' if scene=='explosions' else ''):None
-               for n in (1,2,3) for scene in ('battle','explosions')}
-    sampled=prototype or presentation or floor or direct_check
-    def select(mode, scale):
-        private('rm','-f','files/tv-core-only','files/tv-producer-only','files/tv-floor-cached','files/tv-floor-clear')
-        private('rm','-f','files/tv-egl-full-copy','files/tv-plain-swap','files/tv-moving-check','files/tv-sync-log')
-        if presentation or floor or direct_check:
-            variant=mode.split('-')[1]
-            write_private('tv-egl-full-copy','1')
-            if floor: write_private('tv-floor-'+variant,'1')
-            if variant=='plain' or floor or direct_check: write_private('tv-plain-swap','1')
-            if mode.startswith('producer-'): write_private('tv-moving-check','1')
-        if mode.startswith('core-'): write_private('tv-core-only','1')
-        if mode.startswith('producer-'): write_private('tv-producer-only','1')
-        markers=('prepared','upload','direct','uncached','immediate','legacy')
-        private('rm','-f',*['files/tv-egl-'+key for key in markers])
-        for key in markers:
-            if mode==key or mode.startswith(key+'-') or (direct_check and key=='uncached'):
-                write_private('tv-egl-'+key,'1')
-        if mode.startswith('full-'):
-            write_private('tv-force-full','1')
-        else:
-            private('rm','-f','files/tv-force-full')
-        match=re.match(r'^scale([1-4])(?:-|$)',mode)
-        if mode=='low-buffer' or match:
-            write_private('tv-low-buffer',match[1] if match else '1')
-        elif mode in ('baseline','repeat','layout'):
-            write_private('tv-low-buffer','0')
-        else:
-            private('rm','-f','files/tv-low-buffer')
-        write_private('nes.ini', ini + (f'scalemode {scale}\n' if scale else ''))
-    def stop():
-        adb('shell','am','force-stop',PACKAGE)
-        private('rm','-f','files/tv-hints.csv','files/tv-moving-check','files/tv-plain-swap','files/tv-egl-full-copy',
-                *(f'files/tv-fixed-probe-{n}' for n in range(4)))
-        private('rm','-f','files/tv-fixed','files/tv-profile.jsonl','files/tv-producer.json','files/tv-boundaries.csv','files/tv-capture','files/tv-expanded.ppm','files/tv-source.ppm','files/tv-expanded.tmp','files/tv-layer.ppm','files/tv-layer.tmp','files/tv-texture.tmp','files/tv-texture.ppm','files/tv-swap.tmp','files/tv-swap.ppm','files/tv-frame-map.csv','files/tv-present.csv','files/tv-window.txt','files/tv-swap-renderer.txt')
-    def marker():
-        last_launch = time.monotonic()
-        def read():
-            nonlocal last_launch
-            stamp = private('cat','files/tv-fixed',check=False).decode().strip()
-            if stamp.startswith('ERROR '): raise RuntimeError(stamp)
-            if re.fullmatch(r'\d+,1,[a-f0-9]{8}',stamp):
-                return stamp
-            # The API 34 launcher can asynchronously open its first-run store
-            # dialog over a newly resumed game. Recover only that known window.
-            current = focused_window()
-            if 'com.google.android.tvlauncher/' in current and time.monotonic()-last_launch>2:
-                if 'ShowDialogsActivity' in current:
-                    adb('shell','input','keyevent','KEYCODE_BACK')
-                start_fixture()
-                last_launch = time.monotonic()
-            return None
-        return wait(read,bool,'fixed solo battle frame',interval=.8)
-    def profile_rows():
-        raw = private('cat','files/tv-profile.jsonl',check=False)
-        return [json.loads(line) for line in raw.splitlines(keepends=True) if line.endswith(b'\n')]
-    summaries = {}
-    markers = {}
-    for name, scale in (() if scenes_only else modes.items()):
-        stop()
-        select(name, scale)
-        fixture = render_fixture(labels, directory, 560)
-        if name.endswith('explosions'):
-            addresses = dict((k,int(v,16)) for v,k in re.findall(r'^al (\w+) \._(\w+)$',labels.read_text(),re.M))
-            fixture += f'\nlocal mode_address={addresses["mode"]}\nlocal tank_address={addresses["tanks"]}\n'
-            fixture += f'local stress_path="{directory}/tv-stress"\n'+Path(__file__).with_name('tv-blast-load.lua').read_text()
-        write_private('tv-observer.lua',fixture)
-        write_private('tv-profile.jsonl','')
-        trace_key='battlecity_display'
-        trace_path='/data/misc/perfetto-traces/battlecity-display.pftrace'
-        trace_enabled=scale is None and not name.startswith('core-')
-        if trace_enabled:
-            adb('shell','perfetto','--attach='+trace_key,'--stop',check=False)
-            adb('shell','rm','-f',trace_path)
-            config=b'write_into_file: true file_write_period_ms: 500 buffers { size_kb: 16384 } data_sources { config { name: "android.surfaceflinger.frame" } } duration_ms: 240000'
-            command=[ADB,'shell','-T','perfetto','--txt','-c','-','--detach='+trace_key,'-o',trace_path]
-            started=subprocess.run(command,input=config,capture_output=True,timeout=30)
-            (results/(name+'-perfetto-start.txt')).write_bytes(str(started.returncode).encode()+b'\n'+started.stdout+started.stderr)
-        start_fixture()
-        markers[name] = marker()
-        print('Measuring full frames:', name, markers[name], flush=True)
-        rows = []
-        if name.startswith('producer-'):
-            def producer_result():
-                raw=private('cat','files/tv-producer.json',check=False)
-                return json.loads(raw) if raw.startswith(b'{') else None
-            row=wait(producer_result,bool,'isolated presentation window',interval=1)
-            assert row['wall']>=30 and row['frames']>0 and [row['width'],row['height']]==[1195,960],row
-            row['presentationsPerSecond']=row['frames']/row['wall']
-            rows=[row]
-        else:
-            for number in range(1,2 if sampled else 4):
-                rows = wait(profile_rows, lambda r: len(r)>=number, f'{name} 30-second window {number}',interval=1.0)
-                (results/(name+'.jsonl')).write_bytes(private('cat','files/tv-profile.jsonl'))
-            assert [r['run'] for r in rows]==([1] if sampled else [1,2,3])
-            for row in rows:
-                assert row['wall']>=30 and row['frames']>0 and row['sampleRate']>0 and row['samples']>0, row
-                if name.startswith('core-'):
-                    assert row['driver']=='core-audio-only' and row['presented']==0,row
-                else:
-                    assert row['driver'] and 0<row['presented']<=row['attempts'],row
-                row['gameSpeed'] = row['emu']/row['wall']
-                row['pcmSpeed'] = row['samples']/row['sampleRate']/row['wall']
-                row['pass'] = (0.99<=row['gameSpeed']<=1.01 and 0.99<=row['pcmSpeed']<=1.01
-                               and row['presented']==row['attempts'] and row['presented']==row['frames'])
-        if trace_enabled:
-            if rows[0].get('driver')=='android-egl-window':
-                # Buffered writers flush each block. Keep the trace active until the
-                # measured endpoint has been exported; extra frames are outside the window.
-                endpoint=rows[-1]['lastSubmittedFrame']
-                def written():
-                    raw=private('cat','files/tv-frame-map.csv',check=False)
-                    return any(line.split(b',')[1:2]==[str(endpoint).encode()] for line in raw.splitlines())
-                wait(written,bool,'buffered EGL measurement endpoint',interval=.5)
-            if (presentation or floor) and name.startswith('producer-'):
-                # SurfaceFlinger emits the final queued fences on subsequent
-                # swaps. The four screenshot phases use frame IDs outside the
-                # measured window and let its pending buffers retire.
-                capture_moving_square(results,name,floor)
-            time.sleep(.5)
-            adb('shell','perfetto','--attach='+trace_key,'--stop',check=False)
-            trace=adb('exec-out','cat',trace_path,check=False)
-            (results/(name+'-boundaries.csv')).write_bytes(private('cat','files/tv-boundaries.csv',check=False))
-            (results/(name+'-window.txt')).write_bytes(private('cat','files/tv-window.txt',check=False))
-            mapping=private('cat','files/tv-frame-map.csv',check=False)
-            shown=private('cat','files/tv-present.csv',check=False)
-            if not mapping[:1].isdigit():mapping=b''
-            if not shown[:1].isdigit():shown=b''
-            if not trace.startswith(b'\x0a'):trace=b''
-            (results/(name+'-display.pftrace.gz')).write_bytes(gzip.compress(trace,mtime=0))
-            if presentation or floor or direct_check:
-                (results/(name+'-hints.csv')).write_bytes(private('cat','files/tv-hints.csv'))
-            (results/(name+'-frame-map.csv')).write_bytes(mapping)
-            (results/(name+'-present.csv')).write_bytes(shown)
-            reconcile(rows,mapping,shown,trace,PACKAGE)
-        if name.endswith('explosions'):
-            assert int(private('cat','files/tv-stress')) >= 720, 'blast fixture never ran in battle'
-        summaries[name] = rows
-        if sampled: (results/'clock.json').write_text(json.dumps({'battle':markers,'windows':summaries},indent=2))
-        layers = adb('shell','dumpsys','SurfaceFlinger','--list').decode().splitlines()
-        prefix = results/(name+'-surface.txt')
-        with prefix.open('wb') as f:
-            for layer in layers:
-                if PACKAGE in layer and 'SurfaceView' in layer:
-                    f.write((layer+'\n').encode())
-                    f.write(adb('shell','dumpsys','SurfaceFlinger','--latency',shlex.quote(layer),check=False))
-        # The foreground process and GL context are already warm. This trace
-        # starts after every wall-clock sample and cannot perturb its counters.
-        with gzip.open(results/(name+'-atrace.txt.gz'),'wb') as output:
-            output.write(adb('shell','atrace','-b','4096','-t','3','-a',PACKAGE,'gfx',check=False))
-    if not scenes_only:
-        assert len(set(markers.values()))==1, markers
-        (results/'clock.json').write_text(json.dumps({'battle':markers,'windows':summaries},indent=2))
-    if sampled:
-        stop()
-        private('rm','-f','files/tv-floor-cached','files/tv-floor-clear')
-        private('rm','-f','files/tv-force-full','files/tv-egl-immediate','files/tv-egl-prepared','files/tv-egl-upload','files/tv-egl-direct','files/tv-egl-uncached','files/tv-egl-legacy')
-        return
-    # Separate launches keep the frozen visual fixtures out of the clock samples.
-    display = 'shared_prefs/display.xml'
-    stop()
-    existed = private('ls','-d',display,check=False).strip()==display.encode()
-    original = private('cat',display) if existed else None
-    private('mkdir','-p','shared_prefs')
-    def set_display(data):
-        adb('shell','-T','run-as',PACKAGE,'sh','-c',f"'cat > {display}'",data=data)
-        assert private('cat',display)==data
-    cases = [('standard',0,0,0),('large',1,0,0),('pixel',2,0,0),('stretch',3,0,0),
-             ('antialias',0,1,1),('scanlines',0,2,2)]
-    if scenes_only:
-        cases = [('firing',0,0,0),('blast',0,0,0)]
-    if held_out:
-        cases = [('moving-626',0,0,0),('moving-633',0,0,0),('moving-648',0,0,0),('calibration',0,0,0),('blast-700',0,0,0)]
-    if pipeline:
-        cases=[(name,0,0,0) for name in ('solid','corners','calibration','moving-633')]
-    if sweep:
-        cases=[(case,0,0,0) for case in ('calibration','corners','moving-633','blast-700')]
-    buffer_visual = {}
-    visual = {}
-    small_visual = {}
-    try:
-        for case,aspect,picture,wallpaper in cases:
-            pair = {}
-            outputs = [('baseline','none'),('repeat','none'),('candidate',None)]
-            if not (held_out or formal):
-                outputs.append(('low-buffer','surface-tv'))
-            if held_out and case=='calibration' and not pipeline:outputs.append(('child','compositor-tv'))
-            if pipeline and case=='corners':outputs.append(('legacy',None))
-            if sweep:
-                outputs=[('baseline','none'),('repeat','none')]+[(f'scale{i}',None) for i in range(1,5)]+[('layout',None)]
-            for name,scale in outputs:
-                stop()
-                set_display((f'<map><int name="mode" value="{aspect}"/><int name="picture" value="{picture}"/>'
-                             f'<int name="wallpaper" value="{wallpaper}"/></map>').encode())
-                select(name, scale)
-                tick = {'firing':621,'blast':696,'moving-626':626,'moving-633':633,'moving-648':648,'blast-700':700,'calibration':626}.get(case,705)
-                write_private('tv-observer.lua',render_fixture(labels,directory,tick,True,("blast" if case=="blast-700" else "motion" if held_out else case) if scenes_only else None,before_pause=pipeline or sweep))
-                stages = pipeline or (not sweep and held_out and (name in ('baseline','candidate','repeat') or case=='calibration'))
-                if stages:
-                    write_private('tv-capture',{'calibration':'P','solid':'S','corners':'Q'}.get(case,'G'))
-                if sweep:
-                    write_private('tv-profile.jsonl','')
-                    write_private('tv-capture',{'calibration':'P','corners':'Q'}.get(case,'G'))
-                start_fixture()
-                try:
-                    fingerprint = marker()
-                except RuntimeError:
-                    (results/f'{case}-{name}-foreground.txt').write_bytes(adb('shell','dumpsys','window','displays'))
-                    (results/f'{case}-{name}-failure.png').write_bytes(adb('exec-out','screencap','-p'))
-                    raise
-                if stages:
-                    wait(lambda: private('ls','files/tv-layer.ppm',check=False).strip(),
-                         lambda data:data==b'files/tv-layer.ppm','frozen raster stages')
-                    channels=['source','expanded','layer']
-                    if name!='child':
-                        def swap_ready():
-                            return private('ls','files/tv-swap.ppm',check=False).strip()==b'files/tv-swap.ppm'
-                        if any(swap_ready() or time.sleep(.2) for _ in range(15)):
-                            channels.append('swap')
-                    if name in ('candidate','legacy') and private('ls','files/tv-texture.ppm',check=False).strip()==b'files/tv-texture.ppm':
-                        channels.append('texture')
-                    if case=='calibration':
-                        if name in ('baseline','repeat'):
-                            (results/f'{case}-{name}-renderer.txt').write_bytes(private('cat','files/tv-swap-renderer.txt',check=False))
-                        (results/f'{case}-{name}-layers.txt.gz').write_bytes(gzip.compress(adb('shell','dumpsys','SurfaceFlinger'),mtime=0))
-                        (results/f'{case}-{name}-layers.pb.gz').write_bytes(gzip.compress(adb('exec-out','dumpsys','SurfaceFlinger','--proto',check=False),mtime=0))
-                    for stage in channels:
-                        data=private('cat',f'files/tv-{stage}.ppm')
-                        header,dimensions,scale,pixels=data.split(b'\n',3)
-                        sw,sh=map(int,dimensions.split())
-                        assert header==b'P6' and scale==b'255' and len(pixels)==3*sw*sh
-                        (results/f'{case}-{name}-{stage}.ppm.gz').write_bytes(gzip.compress(data,mtime=0))
-                if sweep and scale is None:
-                    (results/f'{case}-{name}-window.txt').write_bytes(private('cat','files/tv-window.txt',check=False))
-                    if case=='calibration':
-                        (results/f'{case}-{name}-layers.pb.gz').write_bytes(gzip.compress(adb('exec-out','dumpsys','SurfaceFlinger','--proto'),mtime=0))
-                time.sleep(.4)
-                png = adb('exec-out','screencap','-p')
-                assert png.startswith(b'\x89PNG')
-                (results/f'{case}-{name}.png').write_bytes(png)
-                w,h = struct.unpack('>II',png[16:24])
-                rgb = screen_rgb(png,f'{w}:{h}')
-                pair[name] = (fingerprint,w,h,rgb)
-            stamp,w,h,base = pair['baseline']
-            repeat = pair['repeat'][3]
-            assert all(item[:3]==(stamp,w,h) for item in pair.values())
-            ratio = 256/224 if aspect==2 else 4/3
-            width = w if aspect==3 else min(w,math.floor(h*(1 if aspect==1 else .83)*ratio+.5))
-            height = h if aspect==3 else math.floor(width/ratio+.5)
-            xs = [int((w-width)/2+(x+.5)*width/256) for x in range(256)]
-            ys = [int((h-height)/2+(y+.5)*height/224) for y in range(224)]
-            pixels = [3*(y*w+x) for y in ys for x in xs]
-            noise = compare_raster(base,repeat,w,h,width,height)
-            comparisons=[('candidate',visual),('low-buffer',small_visual)]
-            if sweep: comparisons=[(mode,buffer_visual.setdefault(mode,{})) for mode,scale in outputs if scale is None]
-            for mode,output in comparisons:
-                if mode not in pair: continue
-                other = pair[mode][3]
-                mismatches = sum(base[i:i+3]!=other[i:i+3] for i in pixels)
-                excess = sum(any(abs(a-c)>abs(a-b) for a,b,c in zip(base[i:i+3],repeat[i:i+3],other[i:i+3]))
-                             for i in range(0,len(base),3) if base[i:i+3]!=other[i:i+3])
-                output[case] = {'battle':stamp,'size':[w,h],'nativePixels':len(pixels),'differentCenters':mismatches,
-                                'aboveRepeatNoise':excess,'repeat':noise,**compare_raster(base,other,w,h,width,height)}
-                if case=='calibration':
-                    reference=calibration_grid(base,w,xs,ys)
-                    assert reference['valid'],reference
-                    output[case]['referenceCalibration']=reference
-                    output[case]['calibration']=calibration_grid(other,w,xs,ys)
-                if sweep:
-                    actual=re.findall(r'egl=(\d+)x(\d+)',(results/f'{case}-{mode}-window.txt').read_text())
-                    expected=(int(mode[-1])*256,int(mode[-1])*240) if mode.startswith('scale') else (1195,960)
-                    row=output[case]
-                    row['bufferSize']=list(map(int,actual[-1])) if actual else []
-                    row['geometryMatched']=row['bufferSize']==list(expected)
-                    (results/'visual.json').write_text(json.dumps(buffer_visual,indent=2))
-                    continue
-                dest = 'visual.json' if mode=='candidate' else 'low-buffer.json'
-                (results/dest).write_text(json.dumps(output,indent=2))
-    finally:
-        stop()
-        if existed: set_display(original)
-        else: private('rm','-f',display)
-
-
 def verify_install(apk, results):
     details = adb('shell', 'dumpsys', 'package', PACKAGE).decode()
     primary = re.search(r'^\s*primaryCpuAbi=(\S+)', details, re.M)
-    if not primary:
-        raise ValueError('Android did not report the installed primaryCpuAbi')
+    if not primary or primary[1] != 'armeabi-v7a':
+        raise ValueError('Expected Android to install the ARMv7 APK')
     paths = adb('shell', 'pm', 'path', PACKAGE).decode().splitlines()
     base, = [path.removeprefix('package:') for path in paths if path.endswith('/base.apk')]
     digest = adb('shell', 'sha256sum', base).decode().split()[0]
@@ -837,11 +401,9 @@ def verify_install(apk, results):
     (results / 'installed-package.json').write_text(json.dumps({'abi': primary[1], 'sha256': digest}, indent=2))
 
 
-def run(apk, labels, results, suite, formal=False):
+def run(apk, labels, results, suite):
     results.mkdir(parents=True,exist_ok=True)
-    adb('install','-r',str(apk))
-    if suite in ('controls', 'nintendo'):
-        verify_install(apk, results)
+    verify_install(apk, results)
     directory = private('pwd').decode().strip()+'/files'
     private('mkdir','-p','files')
     with ZipFile(apk) as package:
@@ -851,9 +413,7 @@ def run(apk, labels, results, suite, formal=False):
     slot = f'files/states/{digest}/nes/1.sta'
     # Leave existing player files intact. A completed run removes its own slot.
     test_files = ['files/'+name for name in ('nes.ini','tv-observer.lua','tv-observation',
-                                               'tv-observation.tmp','tv-audio.wav','ending.csv','ending.lbl','ending.wav','rewind.csv','tv-profile.jsonl','tv-fixed','tv-low-buffer','tv-core-only','tv-producer-only','tv-egl-full-copy','tv-sync-log','tv-producer.json','tv-boundaries.csv','tv-egl-legacy','tv-egl-prepared','tv-egl-upload','tv-egl-immediate','tv-egl-direct','tv-egl-uncached','tv-texture.ppm','tv-capture','tv-expanded.ppm','tv-source.ppm','tv-expanded.tmp','tv-force-full','tv-layer.ppm','tv-layer.tmp')]
-    test_files.extend(['files/tv-moving-check','files/tv-plain-swap','files/tv-hints.csv',
-                       *(f'files/tv-fixed-probe-{n}' for n in range(4))])
+                                               'tv-observation.tmp','tv-audio.wav','ending.csv','ending.lbl','ending.wav','rewind.csv')]
     test_files.extend((slot,slot+'.png',slot+'.lock'))
     for name in test_files:
         if private('ls','-d',name,check=False).strip()==name.encode():
@@ -871,27 +431,18 @@ def run(apk, labels, results, suite, formal=False):
         assert image.startswith(b'\x89PNG') and len(image)>1000
         (results/(name+'.png')).write_bytes(image)
     try:
-        if suite=='coop-endings':
-            record_endings(labels,directory,results,write_private,('coop-stage42','coop-stage18'))
-            return
-        if suite in ('render','scenes','prototype','held-out','pipeline','geometry','presentation','floor','direct-check'):
-            record_render(results,labels,directory,write_private,scenes_only=suite in ('scenes','held-out','pipeline','geometry'),
-                          prototype=suite=='prototype',held_out=suite in ('held-out','pipeline','geometry'),formal=formal,pipeline=suite=='pipeline',sweep=suite=='geometry',presentation=suite=='presentation',floor=suite=='floor',direct_check=suite=='direct-check')
-            return
         write_private('tv-observer.lua',observer(labels,directory))
         ini=f'autoboot_delay 0\nautoboot_script {directory}/tv-observer.lua\nwavwrite {directory}/tv-audio.wav\n'
-        if suite == 'controls': ini+='scalemode none\n'
-        if suite == 'auto-frameskip': ini+='autoframeskip 1\n'
         write_private('nes.ini',ini)
         (results/'device.txt').write_bytes(adb('shell','getprop'))
-        if suite in ('timing','auto-frameskip'):
+        if suite == 'timing':
             adb('shell','am','force-stop',PACKAGE)
             clock_input = Path(__file__).with_name('clock-input.lua').read_text()
             write_private('tv-observer.lua', clock_input+'\n'+observer(labels,directory))
             launch()
             check(lambda s:s['emu_us']>=9_000_000 and s['mode']==1,'clock entry into solo battle')
             measure_clock(results)
-            if suite == 'timing': record_endings(labels, directory, results, write_private)
+            record_endings(labels, directory, results, write_private)
             return
         if suite == 'nintendo':
             from nintendo import exercise
@@ -1165,39 +716,26 @@ def run(apk, labels, results, suite, formal=False):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ('apk','labels','results'): parser.add_argument(name,type=Path)
-    parser.add_argument('--suite',action='append',choices=('nintendo','floor','direct-check','presentation','geometry','pipeline','controls','menu-samples','coop-endings','timing','auto-frameskip','render','scenes','candidate-controls','prototype','held-out'))
-    parser.add_argument('--formal',action='store_true',help='measure the packaged candidate and capture its software reference')
-    parser.add_argument('--record-candidate-failure',action='store_true',
-                        help='record a failing optional candidate control run for the release selector')
-    parser.add_argument('--stable',type=Path)
+    suites = ('controls', 'nintendo', 'timing', 'menu-samples')
+    parser.add_argument('--suite', action='append', choices=suites)
     args=parser.parse_args()
+    adb('install','-r',str(args.apk))
     errors=[]
-    for suite in args.suite or ('controls','timing','render','scenes','candidate-controls'):
+    for suite in args.suite or suites:
         folder=args.results if suite=='controls' else args.results/suite
         try:
-            if suite=='direct-check':
-                from tv_floor_report import evaluate
-                if not evaluate(args.results/'floor')['passed']:
-                    print('Direct game drawing skipped after measured producer comparison',flush=True)
-                    continue
             if suite=='menu-samples':
                 size=adb('shell','wm','size').decode()
                 prior_size=re.search(r'Override size: (\d+x\d+)',size)
                 try:
                     for width,height in [(1280,720),(1920,1080)]:
                         adb('shell','wm','size',f'{width}x{height}')
-                        run(args.stable or args.apk,args.labels,folder/str(height)/'current',suite)
+                        run(args.apk,args.labels,folder/str(height)/'current',suite)
                 finally:
                     adb('shell','wm','size',prior_size[1] if prior_size else 'reset')
                 continue
-            app = args.stable if suite in ('controls','timing') and args.stable else args.apk
-            run(app,args.labels,folder,suite,formal=args.formal)
+            run(args.apk,args.labels,folder,suite)
         except Exception as error:
-            if args.record_candidate_failure and suite=='candidate-controls':
-                folder.mkdir(parents=True,exist_ok=True)
-                (folder/'result.json').write_text(json.dumps({'result':'failed','error':str(error)})+'\n')
-                print('::warning::Candidate controls failed: '+str(error),flush=True)
-            else:
-                errors.append(error)
+            errors.append(error)
     if errors:
         raise ExceptionGroup('Android TV acceptance',errors)

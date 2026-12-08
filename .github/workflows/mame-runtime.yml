@@ -2,18 +2,11 @@ name: Battle City NES runtime
 on:
   workflow_call:
     inputs:
-      tv_comparison:
-        type: string
-        default: floor
       cartridge:
         type: string
         default: game
   workflow_dispatch:
     inputs:
-      tv_comparison:
-        type: choice
-        default: floor
-        options: [floor, presentation]
       cartridge:
         type: choice
         description: Cartridge to package
@@ -175,7 +168,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.cartridge }}-web
-          path: deliverable/
+          path: deliverable/BattleCity-Web.zip
           if-no-files-found: error
 
   web-tests:
@@ -236,23 +229,10 @@ jobs:
           name: web-clock-and-endings
           path: build/web-observations/
 
-  package:
-    permissions:
-      contents: read
-      actions: read
+  package-tv:
     needs: cartridge
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { target: tv, platform: android, abi: arm64-v8a }
-          - { target: tv-armeabi-v7a, platform: android, abi: armeabi-v7a }
-          - { target: tv-emulator, platform: android, abi: x86 }
     env:
-      PACKAGE_PLATFORM: ${{ matrix.platform }}
-      PACKAGE_TARGET: ${{ matrix.target }}
-      BATTLECITY_ANDROID_ABI: ${{ matrix.abi }}
       CARTRIDGE: ${{ inputs.cartridge }}
     steps:
       - uses: actions/checkout@v6
@@ -261,18 +241,14 @@ jobs:
           name: cartridge
           path: build/shared
       - uses: actions/setup-java@v6
-        if: matrix.platform == 'android'
         with:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v6
-        if: matrix.platform == 'android'
         with:
           gradle-version: '9.9.3'
           cache-provider: basic
-          cache-read-only: ${{ github.ref != 'refs/heads/master' || matrix.abi != 'arm64-v8a' }}
       - name: Build Android TV
-        if: matrix.platform == 'android'
         run: |
           exec > >(tee "$RUNNER_TEMP/battlecity-build.log") 2>&1
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;36.0.0" "ndk;28.2.13676358"
@@ -280,19 +256,11 @@ jobs:
           export SDL_INSTALL_ROOT="$RUNNER_TEMP/sdl3"
           mkdir -p "$SDL_INSTALL_ROOT/lib/pkgconfig"
           curl -fLSs --retry 3 https://github.com/libsdl-org/SDL/releases/download/release-3.4.12/SDL3-devel-3.4.12-android.zip -o "$RUNNER_TEMP/sdl.zip"
+          echo "21e60b78542c05afb81df015d0f8f8cb30e57fcafebaf2dbc38cb62ba92d6198  $RUNNER_TEMP/sdl.zip" | sha256sum -c -
           unzip -p "$RUNNER_TEMP/sdl.zip" SDL3-3.4.12.aar > "$RUNNER_TEMP/sdl.aar"
-          unzip -q "$RUNNER_TEMP/sdl.aar" 'prefab/modules/SDL3-shared/*' 'prefab/modules/SDL3-Headers/*' -d "$RUNNER_TEMP/aar"
+          unzip -q "$RUNNER_TEMP/sdl.aar" 'prefab/modules/SDL3-Headers/include/*' 'prefab/modules/SDL3-shared/libs/android.armeabi-v7a/libSDL3.so' -d "$RUNNER_TEMP/aar"
           cp -R "$RUNNER_TEMP/aar/prefab/modules/SDL3-Headers/include" "$SDL_INSTALL_ROOT/"
-          curl -fLSs --retry 3 https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.12 -o "$RUNNER_TEMP/sdl-source.tgz"
-          echo "b68381f06a7580e63400b3b6eb547ec57d8c3ebde70f9f40e0aba530ba05da27  $RUNNER_TEMP/sdl-source.tgz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/sdl-source.tgz" -C "$RUNNER_TEMP"
-          sdl_source="$RUNNER_TEMP/SDL-release-3.4.12"
-          git -C "$sdl_source" apply --no-index "$GITHUB_WORKSPACE/runtime/tv-sdl-swap.patch"
-          cmake -G Ninja -S "$sdl_source" -B "$RUNNER_TEMP/sdl-build" -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI="$BATTLECITY_ANDROID_ABI" -DANDROID_PLATFORM=android-34 -DSDL_ANDROID_JAR=OFF -DSDL_TEST_LIBRARY=OFF
-          cmake --build "$RUNNER_TEMP/sdl-build" --target SDL3-shared
-          cp "$RUNNER_TEMP/sdl-build/libSDL3.so" "$SDL_INSTALL_ROOT/lib/"
+          cp "$RUNNER_TEMP/aar/prefab/modules/SDL3-shared/libs/android.armeabi-v7a/libSDL3.so" "$SDL_INSTALL_ROOT/lib/"
           cat > "$SDL_INSTALL_ROOT/lib/pkgconfig/sdl3.pc" <<PC
           Name: sdl3
           Description: SDL3 Android
@@ -317,33 +285,25 @@ jobs:
       - name: Verify the packaged cartridge ${{ needs.cartridge.outputs.sha256 }}
         run: |
           mkdir -p deliverable
-          apk="deliverable/$PACKAGE_TARGET.apk"
-          outputs=runtime/android/build
-          if [[ "$BATTLECITY_ANDROID_ABI" != arm64-v8a ]]; then outputs="$outputs/$BATTLECITY_ANDROID_ABI"; fi
-          cp "$outputs/outputs/apk/debug/BattleCityRuntime-debug.apk" "$apk"
-          if [[ "$BATTLECITY_ANDROID_ABI" != armeabi-v7a ]]; then
-            candidate="deliverable/$PACKAGE_TARGET-candidate.apk"
-            cp "$outputs/outputs/apk/candidate/BattleCityRuntime-candidate.apk" "$candidate"
-            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$candidate"
-            python3 tests/nes/package.py "$candidate" "build/shared/$CARTRIDGE.nes" --abi "$BATTLECITY_ANDROID_ABI"
-          fi
+          apk=deliverable/tv-armeabi-v7a.apk
+          cp runtime/android/build/outputs/apk/debug/BattleCityRuntime-debug.apk "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -Fx "sdkVersion:'34'"
-          python3 tests/nes/package.py "$apk" "build/shared/$CARTRIDGE.nes" --abi "$BATTLECITY_ANDROID_ABI"
+          python3 tests/nes/package.py "$apk" "build/shared/$CARTRIDGE.nes"
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ inputs.cartridge }}-${{ matrix.target }}
-          path: deliverable/
+          name: ${{ inputs.cartridge }}-tv-armeabi-v7a
+          path: deliverable/tv-armeabi-v7a.apk
           if-no-files-found: error
 
       - name: Enable emulator acceleration
-        if: matrix.abi != 'arm64-v8a' && inputs.cartridge == 'game'
+        if: inputs.cartridge == 'game'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Prepare the PNG screenshot decoder
-        if: matrix.abi != 'arm64-v8a' && inputs.cartridge == 'game'
+        if: inputs.cartridge == 'game'
         timeout-minutes: 12
         run: |
           if command -v ffmpeg >/dev/null; then exit 0; fi
@@ -361,58 +321,15 @@ jobs:
             -f rawvideo -pix_fmt rgb24 pipe:1 < "$GITHUB_WORKSPACE/runtime/android/src/main/res/drawable-xhdpi/game_icon.png" > sample.rgb
           test "$(wc -c < sample.rgb)" -eq 172800
           echo "$PWD" >> "$GITHUB_PATH"
-      - name: Exercise the ARMv7 APK on Android TV 14 with ARM translation
-        if: matrix.abi == 'armeabi-v7a' && inputs.cartridge == 'game'
-        timeout-minutes: 45
+      - name: Test the packaged ARMv7 game on Android TV 14
+        if: inputs.cartridge == 'game'
+        timeout-minutes: 160
         env:
           BATTLECITY_DEVICE_TIMEOUT: '180'
         run: |
-          python3 tests/nes/test_television_controls.py
-          bash tests/nes/television-avd.sh deliverable/tv-armeabi-v7a.apk build/shared/game.lbl build/tv-arm32-result --suite controls --suite nintendo
-          jq -e '.abi == "armeabi-v7a"' build/tv-arm32-result/installed-package.json
-      - uses: actions/upload-artifact@v7
-        if: always() && matrix.abi == 'armeabi-v7a' && inputs.cartridge == 'game'
-        with:
-          name: tv-arm32-results
-          path: build/tv-arm32-result/
-          if-no-files-found: warn
-      - name: Boot the Android SDK television image and test both gamepads
-        if: matrix.abi == 'x86' && inputs.cartridge == 'game'
-        timeout-minutes: 160
-        env:
-          ANDROID_SERIAL: emulator-5554
-          TV_COMPARISON: ${{ inputs.tv_comparison }}
-        run: |
           exec > >(tee "$RUNNER_TEMP/battlecity-test.log") 2>&1
-          mkdir -p build/tv-result
-          sha256sum deliverable/tv-emulator{,-candidate}.apk build/shared/game.nes > build/tv-result/tested-sha256.txt
-          case "$TV_COMPARISON" in
-            floor) comparison=(--suite floor --suite direct-check) ;;
-            presentation) comparison=(--suite presentation) ;;
-            *) echo "Unknown TV comparison: $TV_COMPARISON" >&2; exit 2 ;;
-          esac
-          bash tests/nes/television-avd.sh deliverable/tv-emulator-candidate.apk build/shared/game.lbl build/tv-result --stable deliverable/tv-emulator.apk --record-candidate-failure --suite pipeline --suite held-out --suite controls --suite candidate-controls --suite geometry --suite prototype --suite timing --suite menu-samples "${comparison[@]}"
-          passed=$(PYTHONPATH=tests/nes python3 -c "from tv_release_gate import preliminary;from pathlib import Path;print(int(all(preliminary(Path('build/tv-result'),'egl-tv').values())))")
-          echo "BATTLECITY_PROBE_PASSED=$passed" >> "$GITHUB_ENV"
-      - name: Two independent cold boots after passing the renderer prototype
-        if: success() && matrix.abi == 'x86' && inputs.cartridge == 'game' && env.BATTLECITY_PROBE_PASSED == '1'
-        timeout-minutes: 90
-        run: |
-          bash tests/nes/television-avd.sh deliverable/tv-emulator-candidate.apk build/shared/game.lbl build/tv-result --formal --suite render --suite scenes
-          mkdir -p build/tv-result/second
-          sha256sum deliverable/tv-emulator{,-candidate}.apk build/shared/game.nes > build/tv-result/second/tested-sha256.txt
-          bash tests/nes/television-avd.sh deliverable/tv-emulator-candidate.apk build/shared/game.lbl build/tv-result/second --formal --suite render --suite scenes
-      - name: Select the measured TV renderer
-        if: success() && matrix.abi == 'x86' && inputs.cartridge == 'game'
-        run: |
-          python3 tests/nes/tv_release_gate.py --renderer egl-tv build/tv-result
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json
-          from pathlib import Path
-          gate = json.loads(Path('build/tv-result/release-gate.json').read_text())
-          selected = '-candidate' if gate['default'] == 'egl-tv' else ''
-          print(f"Android TV default renderer `{gate['default']}`. Install `tv{selected}.apk` on ARM64 or `tv-emulator{selected}.apk` on x86.")
-          PY
+          python3 tests/nes/test_television_controls.py
+          bash tests/nes/television-avd.sh deliverable/tv-armeabi-v7a.apk build/shared/game.lbl build/tv-result
       - name: Report the failed build or device check
         if: failure()
         shell: python
@@ -431,13 +348,13 @@ jobs:
               for line in (errors or lines)[-10:]:
                   print('::error::' + line[-500:].replace('%', '%25'))
       - uses: actions/upload-artifact@v7
-        if: always() && matrix.abi == 'x86' && inputs.cartridge == 'game'
+        if: always() && inputs.cartridge == 'game'
         with:
           name: tv-device-results
           path: build/tv-result/
 
   ending-parity:
-    needs: [web-tests, package]
+    needs: [web-tests, package-tv]
     if: inputs.cartridge == 'game'
     runs-on: ubuntu-24.04
     steps:

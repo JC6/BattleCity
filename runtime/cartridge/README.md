@@ -172,10 +172,10 @@ node tests/nes/browser-game.cjs http://127.0.0.1:8765/
 node tests/nes/browser-game.cjs http://127.0.0.1:8765/ build/mame-runtime/web/game.lbl chromium opening
 ```
 
-**Android TV**。电视安装包面向 Android TV 14+ ARM64，另构建 x86 版用于官方 API 34 电视模拟器。每个包都要核对 v2 签名、原生库 ABI 和卡带摘要。设备测试通过两支独立的虚拟手柄操作已安装的 APK，记录屏幕、回退后的移动、重新启动后的读档及 PCM。运行需要已经完成启动并可通过 ADB 连接的电视模拟器。[设备测试](../../tests/nes/television.py)
+**Android TV**。电视安装包面向 Android TV 14 及以上的 32 位 ARM 电视。API 34 电视模拟器通过 ARM 转译运行同一个安装包。构建时核对 v2 签名、原生库 ABI 和卡带摘要。设备测试通过两支独立的虚拟手柄操作已安装的 APK，记录屏幕、回退后的移动、重新启动后的读档及 PCM。运行需要已经完成启动并可通过 ADB 连接的电视模拟器。[设备测试](../../tests/nes/television.py)
 
 ```sh
-python3 tests/nes/television.py BattleCity-AVD.apk game.lbl build/tv-result
+python3 tests/nes/television.py tv-armeabi-v7a.apk game.lbl build/tv-result
 ```
 
 ## 全关场景与自然录像

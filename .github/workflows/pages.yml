@@ -10,11 +10,6 @@ on:
       comparison_run:
         description: Actions run supplying the reference menu captures
         type: string
-      tv_comparison:
-        description: TV presentation measurement to run
-        type: choice
-        default: floor
-        options: [floor, presentation]
 
 permissions:
   contents: read
@@ -29,8 +24,6 @@ jobs:
       contents: read
       actions: read
     uses: ./.github/workflows/mame-runtime.yml
-    with:
-      tv_comparison: ${{ inputs.tv_comparison || 'floor' }}
 
   acceptance:
     needs: runtime
@@ -41,7 +34,6 @@ jobs:
     with:
       tested: ${{ format('{0}', github.run_id) }}
       previous: ${{ inputs.comparison_run || '47316306613' }}
-      menu_check: retained
 
   build:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'

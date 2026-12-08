@@ -7,11 +7,9 @@ Web 与 Android TV 共用一张由 cc65 编译的 NES 卡带，运行在同一�
 | 目标 | 从仓库根目录构建 | 产物 |
 | --- | --- | --- |
 | Web | `bash tools/build-mame-runtime.sh web` | `build/mame-runtime/web/battlecity-web.zip` |
-| Android TV（ARM64、Android 14 及以上） | `bash tools/build-mame-runtime.sh android` | `runtime/android/build/outputs/apk/debug/BattleCityRuntime-debug.apk` |
-| Android TV（ARM 32 位、Android 14 及以上） | `BATTLECITY_ANDROID_ABI=armeabi-v7a bash tools/build-mame-runtime.sh android` | `runtime/android/build/armeabi-v7a/outputs/apk/debug/BattleCityRuntime-debug.apk` |
-| NES 卡带 | `python3 runtime/cartridge/build.py build/battlecity/game.nes` | `build/battlecity/game.nes` |
+| Android TV（32 位 ARM，Android 14 及以上） | `bash tools/build-mame-runtime.sh android` | `runtime/android/build/outputs/apk/debug/BattleCityRuntime-debug.apk` |
 
-Android TV 2.1.0（版本代码 3）在中文桌面显示「坦克大战」，其他语言显示 Battle City。Android 14 的 32 位电视应下载 GitHub Actions 中的 `game-tv-armeabi-v7a` 附件，解压后安装 APK。覆盖安装需要安装包签名一致。
+Android TV 2.1.0（版本代码 3）在中文桌面显示「坦克大战」，其他语言显示 Battle City。Android 14 的 32 位电视应下载 GitHub Actions 中的 `game-tv-armeabi-v7a` 附件，解压后安装 `tv-armeabi-v7a.apk`。覆盖安装需要安装包签名一致。
 
 Web 版下载 `game-web`，解压其中的 `BattleCity-Web.zip` 并通过 HTTP 打开。按 Enter 启动，WASD 移动，J 或 K 开火。游戏与系统菜单保留英文。Android TV 支持通用手柄、Switch Pro 和配对 Joy-Con。
 
@@ -25,7 +23,7 @@ Web 版下载 `game-web`，解压其中的 `BattleCity-Web.zip` 并通过 HTTP �
 | 存档、读档和显示设置 | Esc | 左肩键 |
 | 直接回退 | R | 右肩键 |
 
-在 32 位电视修复版上，一只 Switch Pro 手柄或一对左右 Joy-Con 各控制一名玩家。第一个操作手柄的人控制 1P。标题画面按 **−** 切换单双人，按 **＋** 进入选关，再按一次 **＋** 开战。按 **L** 打开系统菜单，菜单里按手柄上标的 **A** 确认、**B** 返回。
+在电视上，一只 Switch Pro 手柄或一对左右 Joy-Con 各控制一名玩家。第一个操作手柄的人控制 1P。标题画面按 **−** 切换单双人，按 **＋** 进入选关，再按一次 **＋** 开战。按 **L** 打开系统菜单，菜单里按手柄上标的 **A** 确认、**B** 返回。
 
 System Menu 提供四个横排存档槽。左右选择槽位，已用槽位显示日期和画面预览，覆盖时可取消。在槽位上按 Delete 或手柄西侧面键可切换写保护。Web 在同一浏览器和站点下保留存档，Android TV 存在应用私有目录。在 Settings 里打开 Screen Settings，可以选择 4:3、Zoom、Dot-by-Dot 和 Full Screen，也可切换抗锯齿与扫描线。
 

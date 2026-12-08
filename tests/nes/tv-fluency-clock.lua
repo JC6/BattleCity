@@ -1,4 +1,4 @@
--- Measure game time and pre-mixer PCM independently of the native frame profiler.
+-- Measure elapsed game time and pre-mixer PCM over three wall-clock windows.
 local first, windows, frame = nil, 0, 0
 local frequency = emu.osd_ticks_per_second()
 

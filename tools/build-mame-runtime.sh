@@ -48,10 +48,14 @@ python3 "$tree/scripts/build/file2str.py" "$repo/runtime/menu-regular.bdc" "$tre
         direct-rewind web-clock nes-palette slot-preview picture menu-viewport
         tv-startup tv-gamepads rewind-boundary
     )
-    if [[ $platform == android ]]; then patches+=(tv-render tv-surface tv-native tv-compositor tv-stages tv-egl tv-isolation tv-damage); fi
+    if [[ $platform == android ]]; then patches+=(tv-render); fi
     if [[ $platform == web ]]; then patches+=(web-notices); fi
     for i in "${!patches[@]}"; do patches[i]="$repo/runtime/${patches[i]}.patch"; done
-    mapfile -t files < <(sed -n 's|^--- a/||p' "${patches[@]}" | sort -u)
+    # Include modified tracked files so removing a patch restores the pinned source.
+    mapfile -t files < <({
+        sed -n 's|^--- a/||p' "${patches[@]}"
+        git -C "$tree" diff --name-only --diff-filter=M "$revision" -- src scripts ':(exclude)src/frontend/mame/ui/mainmenu.cpp'
+    } | sort -u)
     stage=$(mktemp -d)
     trap 'rm -rf -- "$stage"' EXIT
     git -C "$tree" archive "$revision" -- "${files[@]}" | tar -x -C "$stage"
@@ -76,28 +80,11 @@ fi
 
 flags=(TARGET=mame SUBTARGET=battlecity SOURCES=src/mame/nintendo/nes.cpp OSD=sdl3 -j"${BUILD_JOBS:-2}")
 if [[ "$platform" == android ]]; then
-    abi=${BATTLECITY_ANDROID_ABI:-arm64-v8a}
-    gradle_tasks=(assembleDebug assembleCandidate)
-    case "$abi" in
-        armeabi-v7a) target=android-arm; triple=arm-linux-androideabi; gradle_tasks=(assembleDebug) ;;
-        arm64-v8a) target=android-arm64; triple=aarch64-linux-android ;;
-        x86) target=android-x86; triple=i686-linux-android; flags+=(NOASM=1) ;;
-        *) echo "Unsupported Android ABI: $abi" >&2; exit 2 ;;
-    esac
-    cp "$repo/runtime/tv-egl-window.h" "$repo/runtime/tv-raster-shader.h" "$tree/src/emu/"
-    cp "$repo/runtime/tv-gpu-raster.h" "$tree/src/emu/tv-gpu-raster.h"
-    cp "$repo/runtime/tv-capture.h" "$tree/src/emu/tv-capture.h"
-    cp "$repo/runtime/tv-surface-queue.h" "$tree/src/emu/tv-surface-queue.h"
-    cp "$repo/runtime/tv-native-window.h" "$tree/src/emu/tv-native-window.h"
-    if ! cmp -s "$repo/runtime/tv-profile.h" "$tree/src/emu/tv-profile.h"; then
-        cp "$repo/runtime/tv-profile.h" "$tree/src/emu/tv-profile.h"
-    fi
-    make -C "$tree" "$target" "SDL_INSTALL_ROOT=$SDL_INSTALL_ROOT" "${flags[@]}"
-    libs="$tree/android-project/app/src/main/libs/$abi"
+    PARAMS=--with-android=34 make -C "$tree" android-arm REGENIE=1 "SDL_INSTALL_ROOT=$SDL_INSTALL_ROOT" "${flags[@]}"
+    libs="$tree/android-project/app/src/main/libs/armeabi-v7a"
     cp "$SDL_INSTALL_ROOT/lib/libSDL3.so" "$libs/"
-    cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/$triple/libc++_shared.so" "$libs/"
-    "${GRADLE_BIN:-gradle}" -p "$repo/runtime/android" --project-cache-dir "$repo/runtime/android/.gradle/$abi" \
-        -PruntimeAbi="$abi" -PmameTree="$tree" -Pcartridge="$rom" "${gradle_tasks[@]}"
+    cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so" "$libs/"
+    "${GRADLE_BIN:-gradle}" -p "$repo/runtime/android" -PmameTree="$tree" -Pcartridge="$rom" assembleDebug testDebugUnitTest
 else
     # The upstream generated link project resolves absolute asset paths.
     embuilder build sdl3 sdl3_ttf

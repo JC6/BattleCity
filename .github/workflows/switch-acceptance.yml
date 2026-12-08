@@ -9,10 +9,6 @@ on:
       previous:
         type: string
         required: true
-      menu_check:
-        description: Menu comparison policy (retained, trial or experiment)
-        type: string
-        default: experiment
   workflow_dispatch:
     inputs:
       tested:
@@ -23,13 +19,6 @@ on:
         description: Baseline BattleCity Web run ID
         type: string
         required: true
-      menu_check:
-        description: Menu comparison policy
-        type: choice
-        default: retained
-        options: [retained, trial, experiment]
-  push:
-    branches: ['validation/switch-report-*']
 
 permissions:
   contents: read
@@ -40,80 +29,39 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
-      - id: runs
+      - name: Check comparison run IDs
         env:
           TESTED: ${{ inputs.tested }}
           PREVIOUS: ${{ inputs.previous }}
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
         run: |
-          if [[ -z "$TESTED" ]]; then
-            [[ "$GITHUB_REF_NAME" =~ ^validation/switch-report-([0-9]+)-([0-9]+)$ ]]
-            TESTED=${BASH_REMATCH[1]} PREVIOUS=${BASH_REMATCH[2]}
-          fi
           [[ "$TESTED" =~ ^[0-9]+$ && "$PREVIOUS" =~ ^[0-9]+$ && "$TESTED" != "$PREVIOUS" ]]
-          revision=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TESTED" --jq .head_sha)
-          [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
-          echo "tested=$TESTED" >> "$GITHUB_OUTPUT"
-          echo "previous=$PREVIOUS" >> "$GITHUB_OUTPUT"
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ steps.runs.outputs.tested }}
+          run-id: ${{ inputs.tested }}
           path: inputs/current
       - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ steps.runs.outputs.previous }}
+          run-id: ${{ inputs.previous }}
           name: web-clock-and-endings
           path: inputs/previous/web-clock-and-endings
       - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ steps.runs.outputs.previous }}
+          run-id: ${{ inputs.previous }}
           name: tv-device-results
           path: inputs/previous/tv-device-results
-      - name: Fetch the rejected focus experiment for releases with the restored menu
-        env:
-          MENU_CHECK: ${{ inputs.menu_check }}
-          ARCHIVE_SHORTCUT: ${{ inputs.tested == '' }}
-          GH_TOKEN: ${{ github.token }}
-          TESTED: ${{ steps.runs.outputs.tested }}
-        run: |
-          if [[ "$ARCHIVE_SHORTCUT" == true ]]; then
-            MENU_CHECK=experiment
-            if [[ -f inputs/current/tv-device-results/floor/clock.json && "$TESTED" != 45913081159 ]]; then MENU_CHECK=trial; fi
-          fi
-          case "$MENU_CHECK" in
-            retained|experiment|trial) ;;
-            *) echo "Unknown menu comparison: $MENU_CHECK" >&2; exit 2 ;;
-          esac
-          echo "MENU_CHECK=$MENU_CHECK" >> "$GITHUB_ENV"
-          if [[ "$MENU_CHECK" == trial ]]; then
-            trial=45913081159
-            folder=inputs/current/focus-trial
-            mkdir -p "$folder"
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$trial" --jq '{run: .id, revision: .head_sha}' > "$folder/identity.json"
-            jq -e '.revision=="0010063f79f8c3a8dec25bae16e441e7010219e6"' "$folder/identity.json"
-            gh run download "$trial" --name tv-device-results --dir "$folder/tv-device-results"
-            gh run download "$trial" --name web-clock-and-endings --dir "$folder/web-clock-and-endings"
-          fi
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Recheck hashes, device receipts, regressions and menu samples
         env:
-          REVISION: ${{ steps.runs.outputs.revision }}
-          TESTED: ${{ steps.runs.outputs.tested }}
-          PREVIOUS: ${{ steps.runs.outputs.previous }}
+          TESTED: ${{ inputs.tested }}
+          PREVIOUS: ${{ inputs.previous }}
         run: |
-          if [[ -f inputs/current/cartridge/revision.txt ]]; then
-            read -r REVISION < inputs/current/cartridge/revision.txt
-            [[ "$REVISION" =~ ^[a-f0-9]{40}$ ]]
-          fi
+          read -r REVISION < inputs/current/cartridge/revision.txt
+          [[ "$REVISION" =~ ^[a-f0-9]{40}$ ]]
           python3 tests/nes/test_ending_parity.py
-          options=()
-          if [[ "$MENU_CHECK" == retained ]]; then options+=(--retained-menu); fi
-          python3 tools/package-switch-acceptance.py inputs/current inputs/previous delivery "${options[@]}" --identity "$REVISION / $TESTED (baseline $PREVIOUS)"
+          python3 tools/package-switch-acceptance.py inputs/current inputs/previous delivery --identity "$REVISION / $TESTED (baseline $PREVIOUS)"
           (cd delivery && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v7
         if: always()
@@ -124,14 +72,4 @@ jobs:
             delivery/Switch-TV-Comparison.html
             delivery/Switch-TV-Measurements.zip
             delivery/menu-sizes.csv
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: switch-acceptance-manifest
-          path: |
-            delivery/SHA256SUMS
-            delivery/menu-sizes.csv
-            inputs/current/presentation-cost.csv
-            inputs/current/tv-device-results/release-gate.json
           if-no-files-found: error

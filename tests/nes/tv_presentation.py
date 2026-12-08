@@ -1,6 +1,4 @@
-"""Associate each measured NES frame with a display receipt from its SurfaceView."""
-import csv
-import io
+"""Read Android SurfaceView display timestamps from a Perfetto trace."""
 import re
 from collections import defaultdict
 
@@ -64,67 +62,3 @@ def surface_receipts(raw, package):
         # cannot identify a unique presentation of this buffer frame.
         observed[frame] = packet[8] + buffer.get(4, 0) if frame not in observed else 0
     return layers
-
-
-def csv_records(raw):
-    reader = csv.reader(io.StringIO(raw.decode()))
-    return [tuple(map(int, record)) for record in reader if len(record) == 4]
-
-
-def observed_count(times):
-    valid = [time for time in times if time > 0]
-    return len(valid) if all(a < b for a, b in zip(valid, valid[1:])) else 0
-
-
-def reconcile(rows, mapping, presented, trace, package):
-    buffers = csv_records(mapping)
-    native = {}
-    for generation, nes, buffer_id, stamp in csv_records(presented):
-        key = (generation, nes, buffer_id)
-        native[key] = stamp if key not in native else 0
-    try:
-        layers = surface_receipts(trace, package)
-    except (TypeError, ValueError):
-        layers = {}
-
-    receipts = []
-    for row in rows:
-        count, last = row['frames'], row['lastSubmittedFrame']
-        sent = [item for item in buffers if last-count < item[1] <= last]
-        ids = [item[2] for item in sent]
-        valid = (count > 0 and len(sent) == count and len({item[0] for item in sent}) == 1
-                 and all(gen > 0 and buf > 0 and elapsed >= 0 for gen, _, buf, elapsed in sent)
-                 and [item[1] for item in sent] == list(range(last-count+1, last+1))
-                 and ids == list(range(ids[0], ids[0]+count)))
-        times = [native.get((gen, nes, buf), 0) for gen, nes, buf, _ in sent]
-        source = 'unverified'
-        partial = observed_count(times) if valid else 0
-        selected = times if partial else [0] * len(sent)
-        row.pop('displayLayer', None)
-        if valid and partial == count:
-            source = 'EGL_DISPLAY_PRESENT_TIME_ANDROID'
-        elif valid:
-            coverage = {name: observed_count([obs.get(i, 0) for i in ids])
-                        for name, obs in layers.items()}
-            complete = [name for name, observed in coverage.items() if observed == count]
-            if len(complete) == 1:
-                source = 'SurfaceFlinger PRESENT_FENCE'
-                row['displayLayer'] = complete[0]
-                selected = [layers[complete[0]].get(i, 0) for i in ids]
-            elif len(coverage) == 1:
-                name, observed = next(iter(coverage.items()))
-                if observed > partial:
-                    partial = observed
-                    selected = [layers[name].get(i, 0) for i in ids]
-
-        row['displayEvidence'] = source
-        row['mappedFrames'] = len(sent)
-        row['identifiedBuffers'] = sum(i > 0 for i in ids)
-        row['verifiedPresentations'] = count if source != 'unverified' else 0
-        row['individuallyObserved'] = count if source != 'unverified' else partial
-        row['nativeTimestampCount'] = sum(stamp > 0 for stamp in times)
-        row['systemReceiptLayers'] = {name: sum(obs.get(i, 0) > 0 for i in ids)
-                                      for name, obs in layers.items()}
-        row['swapMsPerFrame'] = sum(item[3] for item in sent)/1e6/len(sent) if sent else 0
-        receipts.append([max(0, stamp) for stamp in selected])
-    return receipts

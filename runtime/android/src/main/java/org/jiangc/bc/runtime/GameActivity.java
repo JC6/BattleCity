@@ -67,20 +67,10 @@ public final class GameActivity extends SDLActivity implements TvGamepads.Sessio
     }
 
     private boolean showingMenu;
-    private int bufferScale = BuildConfig.NATIVE_GAME_BUFFER ? 1 : 0;
     private boolean smallBuffer;
 
     @Override
     protected void onCreate(Bundle state) {
-        File marker = new File(getFilesDir(), "tv-low-buffer");
-        if (marker.isFile()) {
-            try {
-                String value = new String(Files.readAllBytes(marker.toPath()), java.nio.charset.StandardCharsets.US_ASCII).trim();
-                if (value.matches("[0-4]")) bufferScale = Integer.parseInt(value);
-            } catch (IOException error) {
-                android.util.Log.w("BattleCity", "Cannot read test buffer scale", error);
-            }
-        }
         super.onCreate(state);
         if (mLayout == null || mSurface == null) return;
         pauseHint = new android.widget.TextView(this);
@@ -114,7 +104,7 @@ public final class GameActivity extends SDLActivity implements TvGamepads.Sessio
         android.content.SharedPreferences prefs = getSharedPreferences("display", MODE_PRIVATE);
         if (requested >= 0 && requested <= 3) {
             prefs.edit().putInt("picture", requested).apply();
-            if (bufferScale != 0) runOnUiThread(() -> resizeSurface(mLayout.getWidth(), mLayout.getHeight()));
+            runOnUiThread(() -> resizeSurface(mLayout.getWidth(), mLayout.getHeight()));
         }
         return prefs.getInt("picture", 0);
     }
@@ -187,10 +177,10 @@ public final class GameActivity extends SDLActivity implements TvGamepads.Sessio
             size.addRule(RelativeLayout.CENTER_IN_PARENT);
             mSurface.setLayoutParams(size);
         }
-        boolean useSmall = bufferScale != 0 && !showingMenu && pictureMode(-1) == 0;
+        boolean useSmall = !showingMenu && pictureMode(-1) == 0;
         if (smallBuffer != useSmall) {
             smallBuffer = useSmall;
-            if (useSmall) mSurface.getHolder().setFixedSize(256 * bufferScale, 240 * bufferScale);
+            if (useSmall) mSurface.getHolder().setFixedSize(256, 240);
             else mSurface.getHolder().setSizeFromLayout();
         }
         int crop = (full - visible) / 2;
@@ -214,16 +204,7 @@ public final class GameActivity extends SDLActivity implements TvGamepads.Sessio
         } catch (IOException error) {
             throw new IllegalStateException("Cannot prepare the bundled cartridge", error);
         }
-        File defaults = new File(root, "runtime-defaults");
-        File config = new File(defaults, "mame.ini");
-        String renderer = BuildConfig.TV_SURFACE ? "egl-tv" : "none";
-        try {
-            Files.createDirectories(defaults.toPath());
-            Files.write(config.toPath(), ("scalemode " + renderer + "\n").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-        } catch (IOException error) {
-            throw new IllegalStateException("Cannot prepare runtime defaults", error);
-        }
-        return new String[] {"nes", "-uifont", "battlecity-regular", "-cart", game.getPath(), "-skip_gameinfo", "-inipath", root.getPath() + ";" + defaults.getPath(),
+        return new String[] {"nes", "-uifont", "battlecity-regular", "-cart", game.getPath(), "-skip_gameinfo", "-inipath", root.getPath(), "-scalemode", "none",
             "-video", "soft", "-nokeepaspect", "-joystick", "-rewind", "-state_directory", new File(root, "states/" + cartridgeId).getPath(),
             "-cfg_directory", new File(root, "cfg").getPath()};
     }
