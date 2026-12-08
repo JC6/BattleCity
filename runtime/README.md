@@ -90,4 +90,4 @@ On a Linux host with KVM and the Android SDK, run the following command on a cle
 bash tests/nes/television-avd.sh tv-armeabi-v7a.apk game.lbl build/tv-result
 ```
 
-For frame pacing on a dedicated ARMv7 TV connected through ADB, run `python3 tests/nes/tv_fluency.py tv-armeabi-v7a.apk game.lbl build/tv-fluency`. This samples opening music, normal play and explosions using the game clock, cartridge PCM and SurfaceFlinger presentation timestamps.
+For frame pacing on a dedicated ARMv7 TV connected through ADB, run `python3 tests/nes/tv_fluency.py tv-armeabi-v7a.apk game.lbl build/tv-fluency`. The same suite runs on the Android TV 14 CI emulator after controller and menu tests, using the installed delivery APK. Three consecutive windows per scene measure opening music, normal play and explosions. The HTML report and `tv-fluency.csv` in the measurements ZIP record game/PCM speed, presentation intervals and per-track underruns. N/A means track counts could not be established at both boundaries. Host ABI and emulator status identify where the samples were taken.

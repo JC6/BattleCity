@@ -43,11 +43,17 @@ def fields(raw):
 def surface_receipts(raw, package):
     # TracePacket.graphics_frame_event (57), BufferEvent.PRESENT_FENCE (8).
     layers = defaultdict(dict)
+    clocks = []
     owner = re.compile(r'(?<![\w.])' + re.escape(package) + r'(?![\w.])')
     for number, packet in fields(memoryview(raw)):
         if number != 1:
             continue
         packet = dict(fields(packet))
+        if 6 in packet:
+            snapshot = {clock[1]: clock[2] for n, value in fields(packet[6]) if n == 1
+                        for clock in [dict(fields(value))]}
+            if 3 in snapshot and 6 in snapshot:
+                clocks.append((snapshot[6], snapshot[3]))  # BOOTTIME and MONOTONIC
         if 57 not in packet or 8 not in packet:
             continue
         event = dict(fields(packet[57]))
@@ -60,5 +66,24 @@ def surface_receipts(raw, package):
         frame = buffer[1]
         # For a duration event the fence signals at its end. Duplicate observations
         # cannot identify a unique presentation of this buffer frame.
-        observed[frame] = packet[8] + buffer.get(4, 0) if frame not in observed else 0
-    return layers
+        stamp = packet[8] + buffer.get(4, 0)
+        observed[frame] = (stamp, packet.get(58, 6)) if frame not in observed else None
+    stamps = set()
+    for frames in layers.values():
+        for receipt in frames.values():
+            if receipt is None:
+                continue
+            stamp, clock = receipt
+            if clock == 6:
+                stamp = monotonic_ns(stamp, clocks)
+            elif clock != 3:
+                raise ValueError(f'Unsupported SurfaceFlinger clock {clock}')
+            stamps.add(stamp)
+    return sorted(stamps), clocks
+
+
+def monotonic_ns(boot_ns, clocks):
+    if not clocks:
+        raise ValueError('Trace lacks a BOOTTIME/MONOTONIC clock snapshot')
+    boot, mono = min(clocks, key=lambda pair: abs(pair[0]-boot_ns))
+    return boot_ns + mono - boot

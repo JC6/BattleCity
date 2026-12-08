@@ -23,7 +23,8 @@ const menuKeys = ['Escape', 'Home', 'End', 'ArrowUp', 'ArrowDown', 'Enter', 'r',
 const menuCodes = ['ESC', 'HOME', 'END', 'UP', 'DOWN', 'ENTER', 'R', 'LEFT', 'RIGHT', 'DEL', 'BACKSPACE'];
 const rewindObserver = readFileSync(path.join(__dirname, 'rewind-state.lua'), 'utf8');
 const observer = `local function checkpoint_report(kind,time,matched)
-    print(string.format("CHECKPOINT %s %.8f %d",kind,time,matched))
+    local y = manager.machine.devices[":maincpu"].spaces.program:read_u8(${addresses.tanks + 1})
+    print(string.format("CHECKPOINT %s %.8f %d %d",kind,time,matched,y))
 end
 ${rewindObserver}
 local ram=manager.machine.devices[":maincpu"].spaces.program
@@ -71,8 +72,8 @@ async function start(page, entry = url) {
         Module.preRun = [() => FS.writeFile('/observe.lua', script)];
         Module.print = message => {
             if (String(message).startsWith('CHECKPOINT ')) {
-                const [,kind,stamp,match] = message.split(' ');
-                (window.checkpoints ||= []).push({kind, stamp:Number(stamp), match:Number(match)});
+                const [,kind,stamp,match,y] = message.split(' ');
+                (window.checkpoints ||= []).push({kind, stamp:Number(stamp), match:Number(match), y:Number(y)});
                 return;
             }
             if (String(message).startsWith('INPUT_FRAME ')) {
@@ -584,41 +585,42 @@ async function verifySoloControls(page, suite) {
     });
     assert.ok(scanRows.includes(98) && scanRows.includes(73), 'scan lines should alternate in the grey border: '+scanRows);
     await press(page, 'j', () => window.seenShot1);
-    // A rewind must restore a previous position and accept a new direction.
-    const origin = await page.evaluate(() => gameState.y1);
-    await page.keyboard.down('w');
+    // Two consecutive R presses must land on different saved positions even
+    // when the automation driver takes over a second to send the next key.
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 5000)));
     try {
-        await page.waitForFunction(y => gameState.y1 <= y - 24, origin);
-    } finally {
-        await page.keyboard.up('w');
-    }
-    const advanced = await page.evaluate(() => gameState.y1);
-    // The first tap is issued just after a fresh checkpoint. A second tap
-    // must restore an earlier snapshot, including live shots and damaged bricks.
-    await page.waitForFunction(() => window.checkpoints?.filter(p=>p.kind==='save').length >= 3);
-    const lastSave = await page.evaluate(() => checkpoints.filter(p=>p.kind==='save').at(-1).stamp);
-    await page.waitForFunction(stamp => checkpoints.filter(p=>p.kind==='save').at(-1).stamp > stamp, lastSave);
-    // Hold each real key edge until the core reports restoring RAM. WebKit
-    // can advance several host timers between two emulated input samples.
-    const priorLoads = await page.evaluate(() => checkpoints.filter(p=>p.kind==='load').length);
-    const rewindBit = 1 << menuKeys.indexOf('r');
-    for (let step=1; step<=2; step++) {
-        await page.keyboard.down('r');
+        await page.clock.runFor(1100);
+        const origin = await page.evaluate(() => gameState.y1);
+        await page.keyboard.down('w');
+        let moved = false;
         try {
-            await page.waitForFunction(count => checkpoints.filter(p=>p.kind==='load').length >= count,
-                priorLoads + step);
+            for (let elapsed = 0; elapsed < 4000 && !moved; elapsed += 100) {
+                await page.clock.runFor(100);
+                moved = await page.evaluate(y => {
+                    const saves = checkpoints.filter(p => p.kind === 'save');
+                    return saves.length >= 3 && gameState.y1 <= y - 24 && saves.at(-1).y < saves.at(-2).y;
+                }, origin);
+            }
         } finally {
-            await page.keyboard.up('r');
+            await page.keyboard.up('w');
         }
-        const frame = await page.evaluate(() => window.presentationFrame);
-        await page.waitForFunction(([before, bit]) => window.presentationFrame > before && !(window.menuKeysHeld & bit),
-            [frame, rewindBit]);
+        assert.ok(moved, 'two distinct tank positions must be saved before rewind');
+        const advanced = await page.evaluate(() => gameState.y1);
+        const prior = await page.evaluate(() => checkpoints.length);
+        for (let step = 0; step < 2; step++) {
+            await page.keyboard.down('r');
+            await page.clock.runFor(64);
+            await page.keyboard.up('r');
+            await page.clock.runFor(64);
+        }
+        const loads = await page.evaluate(i => checkpoints.slice(i).filter(p => p.kind === 'load'), prior);
+        assert.equal(loads.length, 2);
+        assert.ok(loads.every(p => p.match === 1) && loads[1].stamp < loads[0].stamp, JSON.stringify(loads));
+        assert.ok(loads[1].y > advanced, JSON.stringify({origin, advanced, loads}));
+    } finally {
+        await page.clock.resume();
     }
-    const loads = await page.evaluate(count => checkpoints.filter(p=>p.kind==='load').slice(count), priorLoads);
-    assert.equal(loads.length, 2);
-    assert.ok(loads.every(p=>p.match===1) && loads[1].stamp < loads[0].stamp, JSON.stringify(await page.evaluate(() => checkpoints.slice(-20))));
     const restored = await page.evaluate(() => gameState.y1);
-    assert.ok(restored > advanced, 'rewind did not restore an earlier position');
     await page.keyboard.down('s');
     try {
         await page.waitForFunction(y => gameState.y1 > y || gameState.y1 === 192, restored);
@@ -750,6 +752,7 @@ async function verify(engine, suite) {
             if (suite === 'opening') await verifyScenarios(page, suite, 2);
             return;
         }
+        if (suite !== 'menu-samples') await page.clock.install();
         await page.addInitScript(observeSound);
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));

@@ -9,12 +9,12 @@ import time
 from pathlib import Path
 
 import television as tv
-from tv_presentation import surface_receipts
+from tv_presentation import monotonic_ns, surface_receipts
 
 
 SCENES = ('opening', 'battle', 'explosions')
 FILES = ('nes.ini', 'tv-fluency.lua', 'tv-fixed', 'tv-stress', 'tv-warm',
-         'tv-fluency-clock.jsonl', 'tv-fluency.wav')
+         'tv-fluency-clock.jsonl', 'tv-fluency.wav', 'tv-fluency-ready')
 TRACE = '/data/misc/perfetto-traces/battlecity-fluency.pftrace'
 
 
@@ -26,6 +26,7 @@ def fixture(labels, directory, scene):
     # Use the regular Start edges and record the same battlefield RAM at frame 560.
     addr = {key: int(value, 16) for value, key in re.findall(r'^al (\w+) \._(\w+)$', labels.read_text(), re.M)}
     lua = Path(__file__).with_name('clock-input.lua').read_text() + f"""
+fluency_events, fluency_battle_frames = 0, 0
 local ram = manager.machine.devices[":maincpu"].spaces.program
 local frame = 0
 fluency_marker = emu.add_machine_frame_notifier(function()
@@ -52,6 +53,7 @@ fluency_scene=emu.add_machine_frame_notifier(function()
         f:write(elapsed,",",ram:read_u8({addr['mode']}));f:close()
     end
     if elapsed<561 or ram:read_u8({addr['mode']})~=1 then return end
+    fluency_battle_frames = fluency_battle_frames + 1
     if elapsed%4==0 then
         ram:write_u8({addr['lives']},3)
         for i=0,9 do
@@ -65,22 +67,45 @@ fluency_scene=emu.add_machine_frame_notifier(function()
         # Repeat the cartridge's three stage-start channels in the measured windows.
         lua += f"""
     if elapsed%360==0 then
+        fluency_events = fluency_events + 1
         for cue=1,3 do ram:write_u8({addr['audio_commands']}+cue,1) end
     end
 """
     return lua + 'end)\n'
 
 
-def underruns(pid, path):
-    raw = tv.adb('shell', 'dumpsys', 'media.audio_flinger').decode(errors='replace')
-    path.write_text(raw)
+def audio_sample(pid):
+    # Both reads run on the device. /proc/uptime truncates to 10 ms.
+    dump = tv.adb('shell', 'cat /proc/uptime; dumpsys media.audio_flinger; cat /proc/uptime').decode(errors='replace')
+    first, *lines, last = dump.splitlines()
     tracks = {}
-    for line in raw.splitlines():
+    for line in lines:
         track = re.match(r'^\s*(?:\S+\s+)?(\d+)\s+yes\s+' + re.escape(pid) + r'\s+', line)
         counter = re.search(r'\s(\d+)\s+\d+\s+(?:false|true)\s+\S+', line)
         if track and counter:
             tracks[track[1]] = int(counter[1])
-    return tracks
+    return dict(beforeBootNs=round(float(first.split()[0])*1e9),
+                afterBootNs=round(float(last.split()[0])*1e9)+10_000_000, tracks=tracks)
+
+
+def underrun_delta(samples, begin, end):
+    # Stable readings bracketing each boundary establish its exact counter.
+    # A track change, reset or ambiguous boundary leaves the result unknown.
+    before = [i for i,s in enumerate(samples) if s['after'] <= begin]
+    after = [i for i,s in enumerate(samples) if s['before'] >= end]
+    if not before or not after:
+        return None
+    span = samples[before[-1]:after[0]+1]
+    first = next((s for s in span if s['before'] >= begin), None)
+    last = next((s for s in reversed(span) if s['after'] <= end), None)
+    if not first or not last or first['after']>end or last['before']<begin or not span[0]['tracks']:
+        return None
+    if first['tracks'] != span[0]['tracks'] or last['tracks'] != span[-1]['tracks']:
+        return None
+    for a,b in zip(span,span[1:]):
+        if a['tracks'].keys() != b['tracks'].keys() or any(b['tracks'][k]<v for k,v in a['tracks'].items()):
+            return None
+    return sum(last['tracks'].values()) - sum(first['tracks'].values())
 
 
 def battlefield_marker():
@@ -123,75 +148,93 @@ def measure(scene, labels, directory, out):
     tv.start_fixture()
     marker = battlefield_marker()
     pid = tv.adb('shell', 'pidof', '-s', tv.PACKAGE).decode().strip()
+    if not pid.isdecimal():
+        raise ValueError('Missing game process')
+    size = game_buffer()
+    if size != (256, 240):
+        raise ValueError(f'Unexpected game buffer {size}')
     config = (b'buffers { size_kb: 16384 } write_into_file: true file_write_period_ms: 500 '
               b'data_sources { config { name: "android.surfaceflinger.frame" } } duration_ms: 180000')
     tv.adb('shell', '-T', 'perfetto', '--txt', '-c', '-', '--detach=bc_fluency', '-o', TRACE, data=config)
     try:
-        start_ns = round(float(tv.adb('shell', 'cat', '/proc/uptime').split()[0]) * 1e9)
-        size = game_buffer()
-        assert size == (256, 240), size
-        previous = underruns(pid, out/'audio-start.txt')
-        windows = []
-        for i in range(1, 4):
-            def read():
-                lines = tv.private('cat', 'files/'+profile).splitlines(keepends=True)
-                return [json.loads(s) for s in lines if s.endswith(b'\n')]
-            rows = tv.wait(read, lambda rows: len(rows) >= i, f'{scene} window {i}', interval=3)
-            row = rows[i-1]
-            assert row['run'] == i and row['wall'] >= 30 and row['samples'] and row['frames'], row
-            row['bufferWidth'], row['bufferHeight'] = size
-            tracks = underruns(pid, out/f'audio-{i}.txt')
-            delta = (sum(tracks.values())-sum(previous.values())
-                     if tracks and tracks.keys() == previous.keys() else None)
-            previous = tracks
-            row.update(gameSpeed=row['emu']/row['wall'], pcmSpeed=row['samples']/row['sampleRate']/row['wall'],
-                       trackUnderrunDelta=delta)
-            print(scene, i, round(row['gameSpeed'], 4), round(row['pcmSpeed'], 4), delta, flush=True)
-            windows.append(row)
+        audio = [audio_sample(pid)]
+        write('tv-fluency-ready', '1')
+        def read():
+            lines = tv.private('cat', 'files/'+profile).splitlines(keepends=True)
+            audio.append(audio_sample(pid))
+            return [json.loads(line) for line in lines if line.endswith(b'\n')]
+        for count in (1, 2, 3):
+            windows = tv.wait(read, lambda rows: len(rows)>=count, f'{scene} window {count}', interval=2)
+        audio.append(audio_sample(pid))
     finally:
         tv.adb('shell', 'perfetto', '--attach=bc_fluency', '--stop', check=False)
     trace = tv.adb('exec-out', 'cat', TRACE)
     (out/'display.pftrace.gz').write_bytes(gzip.compress(trace, mtime=0))
-    layers = surface_receipts(trace, tv.PACKAGE)
-    stamps = sorted({t for frames in layers.values() for t in frames.values() if t > 0})
-    for i, row in enumerate(windows):
-        # Sample the display independently from warm-up, using its boot clock.
-        begin = start_ns + i*30_000_000_000
-        times = [t for t in stamps if begin <= t < begin + 30_000_000_000]
+    (out/'audio-counters.json').write_text(json.dumps(audio)+'\n')
+    for row in windows:
+        row['bufferWidth'], row['bufferHeight'] = size
+    result = dict(scene=scene, battle=marker, audioSource='cartridge WAV', windows=windows)
+    summarize(result, scene, trace, audio)
+    return result
+
+
+def summarize(result, scene, trace, audio):
+    if (result['scene'] != scene or not re.fullmatch(r'560,1,[0-9a-f]{8}', result['battle'])
+            or result['audioSource'] != 'cartridge WAV' or len(result['windows']) != 3):
+        raise ValueError(f'Incomplete {scene} measurement')
+    stamps, clocks = surface_receipts(trace, tv.PACKAGE)
+    # A monotonic display trace is usable even when the OS omits clock pairs for audio.
+    samples = [dict(before=monotonic_ns(s['beforeBootNs'], clocks), after=monotonic_ns(s['afterBootNs'], clocks),
+                    tracks=s['tracks']) for s in audio] if clocks else []
+    prior_end = None
+    prior_sample = None
+    for i, row in enumerate(result['windows'], 1):
+        begin, end = row['startNs'], row['endNs']
+        wall, emu = row['wall'], row['emu']
+        if not (row['run']==i and 0<begin<end and (prior_end is None or prior_end==begin)
+                and 30<=wall and abs((end-begin)/1e9-wall)<.001 and emu>0
+                and 0<=row['startSample']<row['endSample'] and row['endSample']-row['startSample']==row['samples']
+                and (prior_sample is None or prior_sample==row['startSample']) and row['sampleRate']>0 and 0<row['battleFrames']<=row['frames']
+                and (row['sceneEvents']==0 if scene=='battle' else row['sceneEvents']>0)
+                and (row['bufferWidth'],row['bufferHeight'])==(256,240)):
+            raise ValueError(f'Invalid {scene} window {i}')
+        prior_end, prior_sample = end, row['endSample']
+        pcm = row['samples']/row['sampleRate']
+        if not abs(pcm-emu)<.2:
+            raise ValueError(f'{scene} window {i}: PCM and game clock disagree')
+        times = [t for t in stamps if begin<=t<end]
         gaps = sorted((b-a)/1e6 for a,b in zip(times,times[1:]))
-        row['displayFrames'] = len(times)
-        row['medianFrameMs'] = statistics.median(gaps) if gaps else None
-        row['p95FrameMs'] = gaps[math.ceil(.95*len(gaps))-1] if gaps else None
-        row['longestFrameMs'] = max(gaps, default=None)
         if not gaps:
-            raise RuntimeError(f'No usable display receipts in {scene} window {i+1}')
-        row['realtime'] = 0.99 <= row['gameSpeed'] <= 1.01 and 0.99 <= row['pcmSpeed'] <= 1.01
-    if scene == 'explosions':
-        assert int(tv.private('cat','files/tv-stress')) >= 720
-    return {'scene': scene, 'battle': marker, 'audioSource': 'cartridge WAV', 'windows': windows}
+            raise ValueError(f'No display intervals in {scene} window {i}')
+        row.update(gameSpeed=emu/wall, pcmSpeed=pcm/wall, displayFrames=len(times),
+                   medianFrameMs=statistics.median(gaps), p95FrameMs=gaps[math.ceil(.95*len(gaps))-1],
+                   longestFrameMs=gaps[-1], trackUnderrunDelta=underrun_delta(samples, begin, end))
+        row['realtime'] = .99<=row['gameSpeed']<=1.01 and .99<=row['pcmSpeed']<=1.01
+    return result['windows']
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    for arg in ('apk', 'labels', 'results'):
-        parser.add_argument(arg, type=Path)
-    parser.add_argument('--scene', nargs='+', choices=SCENES, default=SCENES)
-    args = parser.parse_args()
+def exercise(apk, labels, results, scenes=SCENES):
     markers = set()
-    tv.adb('install','-r',str(args.apk))
-    args.results.mkdir(parents=True, exist_ok=True)
-    tv.verify_install(args.apk, args.results)
+    results.mkdir(parents=True, exist_ok=True)
+    tv.verify_install(apk, results)
+    def prop(name):
+        return tv.adb('shell', 'getprop', name).decode().strip()
+    device = dict(api=int(prop('ro.build.version.sdk')), cpuAbi=prop('ro.product.cpu.abi'),
+                  emulator='1' in (prop('ro.boot.qemu'), prop('ro.kernel.qemu')))
+    if device['api'] != 34 or not device['cpuAbi']:
+        raise ValueError(f'Expected Android 14 TV, got {device}')
+    (results/'device.json').write_text(json.dumps(device)+'\n')
     tv.private('mkdir','-p','files')
     directory = tv.private('pwd').decode().strip() + '/files'
     for name in FILES:
         if tv.private('ls','-d','files/'+name,check=False).strip() == ('files/'+name).encode():
             raise RuntimeError('Use a clean TV test profile: found '+name)
-    for scene in args.scene:
-        out = args.results/scene
+    for scene in scenes:
+        out = results/scene
         out.mkdir(exist_ok=True)
         (out/'result.json').unlink(missing_ok=True)
         try:
-            result = measure(scene, args.labels, directory, out)
+            result = measure(scene, labels, directory, out)
             markers.add(result['battle'])
             assert len(markers) == 1, markers
             (out/'result.json').write_text(json.dumps(result, indent=2)+'\n')
@@ -206,4 +249,10 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    for arg in ('apk', 'labels', 'results'):
+        parser.add_argument(arg, type=Path)
+    parser.add_argument('--scene', nargs='+', choices=SCENES, default=SCENES)
+    args = parser.parse_args()
+    tv.adb('install', '-r', str(args.apk))
+    exercise(args.apk, args.labels, args.results, args.scene)

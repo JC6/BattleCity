@@ -716,7 +716,7 @@ def run(apk, labels, results, suite):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ('apk','labels','results'): parser.add_argument(name,type=Path)
-    suites = ('controls', 'nintendo', 'timing', 'menu-samples')
+    suites = ('controls', 'nintendo', 'timing', 'menu-samples', 'fluency')
     parser.add_argument('--suite', action='append', choices=suites)
     args=parser.parse_args()
     adb('install','-r',str(args.apk))
@@ -724,6 +724,10 @@ if __name__=='__main__':
     for suite in args.suite or suites:
         folder=args.results if suite=='controls' else args.results/suite
         try:
+            if suite=='fluency':
+                from tv_fluency import exercise as measure_fluency
+                measure_fluency(args.apk, args.labels, folder)
+                continue
             if suite=='menu-samples':
                 size=adb('shell','wm','size').decode()
                 prior_size=re.search(r'Override size: (\d+x\d+)',size)

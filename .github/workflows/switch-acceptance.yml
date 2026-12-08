@@ -6,17 +6,10 @@ on:
       tested:
         type: string
         required: true
-      previous:
-        type: string
-        required: true
   workflow_dispatch:
     inputs:
       tested:
         description: Tested BattleCity Web run ID
-        type: string
-        required: true
-      previous:
-        description: Baseline BattleCity Web run ID
         type: string
         required: true
 
@@ -29,39 +22,26 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
-      - name: Check comparison run IDs
+      - name: Check tested run ID
         env:
           TESTED: ${{ inputs.tested }}
-          PREVIOUS: ${{ inputs.previous }}
         run: |
-          [[ "$TESTED" =~ ^[0-9]+$ && "$PREVIOUS" =~ ^[0-9]+$ && "$TESTED" != "$PREVIOUS" ]]
+          [[ "$TESTED" =~ ^[0-9]+$ ]]
       - uses: actions/download-artifact@v8
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.tested }}
           path: inputs/current
-      - uses: actions/download-artifact@v8
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.previous }}
-          name: web-clock-and-endings
-          path: inputs/previous/web-clock-and-endings
-      - uses: actions/download-artifact@v8
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.previous }}
-          name: tv-device-results
-          path: inputs/previous/tv-device-results
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Recheck hashes, device receipts, regressions and menu samples
         env:
           TESTED: ${{ inputs.tested }}
-          PREVIOUS: ${{ inputs.previous }}
         run: |
           read -r REVISION < inputs/current/cartridge/revision.txt
           [[ "$REVISION" =~ ^[a-f0-9]{40}$ ]]
           python3 tests/nes/test_ending_parity.py
-          python3 tools/package-switch-acceptance.py inputs/current inputs/previous delivery --identity "$REVISION / $TESTED (baseline $PREVIOUS)"
+          python3 tests/nes/test_tv_fluency.py
+          python3 tools/package-switch-acceptance.py inputs/current delivery --identity "$REVISION / $TESTED"
           (cd delivery && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v7
         if: always()

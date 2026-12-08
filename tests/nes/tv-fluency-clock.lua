@@ -5,7 +5,15 @@ local frequency = emu.osd_ticks_per_second()
 fluency_clock = emu.add_machine_frame_notifier(function()
     frame = frame + 1
     if windows == 3 or frame < 600 or frame % 8 ~= 0 then return end
-    local wall = emu.osd_ticks() / frequency
+    if not first then
+        local ready = io.open(directory .. "/tv-fluency-ready", "r")
+        if not ready then return end
+        ready:close()
+    end
+    -- The pinned Android libc++ high_resolution_clock uses CLOCK_MONOTONIC.
+    local ticks = emu.osd_ticks()
+    local wall = ticks / frequency
+    local stamp = math.floor(ticks * (1000000000 / frequency) + 0.5)
     if first and wall - first.wall < 30 then return end
 
     local wav = assert(io.open(directory .. "/tv-fluency.wav", "rb"))
@@ -21,9 +29,12 @@ fluency_clock = emu.add_machine_frame_notifier(function()
     if first then
         windows = windows + 1
         local log = assert(io.open(directory .. "/tv-fluency-clock.jsonl", "a"))
-        log:write(string.format('{"run":%d,"wall":%.4f,"emu":%.8f,"samples":%d,"sampleRate":%d,"frames":%d}\n',
-            windows, wall - first.wall, emulated - first.emu, samples - first.samples, rate, frame - first.frame))
+        log:write(string.format('{"run":%d,"startNs":%d,"endNs":%d,"wall":%.4f,"emu":%.8f,"startSample":%d,"endSample":%d,"samples":%d,"sampleRate":%d,"frames":%d,"battleFrames":%d,"sceneEvents":%d}\n',
+            windows, first.stamp, stamp, wall - first.wall, emulated - first.emu, first.samples, samples,
+            samples - first.samples, rate, frame - first.frame,
+            fluency_battle_frames - first.battle, fluency_events - first.events))
         log:close()
     end
-    first = {wall = wall, emu = emulated, samples = samples, frame = frame}
+    first = {stamp = stamp, wall = wall, emu = emulated, samples = samples, frame = frame,
+             battle = fluency_battle_frames, events = fluency_events}
 end)

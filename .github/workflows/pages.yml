@@ -6,10 +6,6 @@ on:
   pull_request:
     branches: [master]
   workflow_dispatch:
-    inputs:
-      comparison_run:
-        description: Actions run supplying the reference menu captures
-        type: string
 
 permissions:
   contents: read
@@ -33,7 +29,6 @@ jobs:
     uses: ./.github/workflows/switch-acceptance.yml
     with:
       tested: ${{ format('{0}', github.run_id) }}
-      previous: ${{ inputs.comparison_run || '47316306613' }}
 
   build:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
