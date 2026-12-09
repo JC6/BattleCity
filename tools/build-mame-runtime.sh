@@ -44,7 +44,7 @@ python3 "$tree/scripts/build/file2str.py" "$repo/runtime/menu-regular.bdc" "$tre
 # touch earlier hunks, so reverse-checking each patch separately is ambiguous.
 (
     patches=(
-        menu-font rewind save web-audio web-video menu-input rewind-scheduler
+        menu-font rewind save web-video menu-input rewind-scheduler
         direct-rewind web-clock nes-palette slot-preview picture menu-viewport
         tv-startup tv-gamepads rewind-boundary
     )
@@ -86,6 +86,7 @@ if [[ "$platform" == android ]]; then
     cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so" "$libs/"
     "${GRADLE_BIN:-gradle}" -p "$repo/runtime/android" -PmameTree="$tree" -Pcartridge="$rom" assembleDebug testDebugUnitTest
 else
+    cp "$repo/runtime/browser/audio.js" "$tree/src/osd/modules/sound/js_sound.js"
     # The upstream generated link project resolves absolute asset paths.
     embuilder build sdl3 sdl3_ttf
     # GENie embeds cartridge and pre-JS paths in the generated link recipe.

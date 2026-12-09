@@ -29,6 +29,21 @@ def pad(stack, events, number, kind, numbered=False):
     return device
 
 
+def select_stage(pad, button, mask, stage, tap_ms, case):
+    before = tv.check(lambda s: s['mode'] == 6, case + ' before stage input')
+    pad.event(1, button, 1)
+    try:
+        pad.send({'command': 'delay', 'duration': tap_ms})
+    finally:
+        pad.event(1, button, 0)
+    # A queued release may arrive after the host has already observed the new stage.
+    after = tv.check(lambda s: s['stage_up'] > s['stage_down'] > before['frame'],
+                     case + ' cartridge sampled stage button and release ' + hex(mask))
+    assert (after['stage_key'], after['stage'], after['stage_changes'] - before['stage_changes']) == (
+        mask, stage, 1), (case, before, after)
+    return {k: after[k] for k in ('stage','stage_key','stage_down','stage_up')}
+
+
 def exercise(results):
     observed = {}
     for case in ('pro', 'joycons', 'mixed', 'port-order', 'late-pro'):
@@ -74,11 +89,8 @@ def exercise(results):
             # Allow four game frames for Android to deliver the edge under ARM translation.
             # Release on the device before the cartridge's eight-frame repeat.
             tap_ms = max(35, round(1000 * (4 / 60) * tv.wall_per_game_second(300_000, 'stage input cadence')))
-            for button, stage in ((0x131, 1), (0x130, 0)):  # printed A advances, B returns
-                primary.event(1, button, 1)
-                primary.send({'command': 'delay', 'duration': tap_ms})
-                primary.event(1, button, 0)
-                tv.check(lambda s: s['stage'] == stage, case + ' selected stage ' + str(stage + 1))
+            stage_inputs = [select_stage(primary, button, mask, stage, tap_ms, case)
+                            for button, mask, stage in ((0x131, 0x80, 1), (0x130, 0x40, 0))]
             primary.tap(tv.START)
             players = 2 if case == 'mixed' else 1
             tv.check(lambda s: s['mode'] == 1 and s['players'] == players and s['y1'] == 192,
@@ -142,5 +154,6 @@ def exercise(results):
                     row.startswith('load,') and row.endswith(',1') for row in rows),
                     'printed R restored a verified NES checkpoint')
                 (results / 'pro-rewind.csv').write_text('\n'.join(rows) + '\n')
+            moved['stageInputs'] = stage_inputs
             observed[case] = moved
     (results/'result.json').write_text(json.dumps({'result': 'passed', 'cases': observed}, indent=2))

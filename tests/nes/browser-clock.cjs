@@ -14,12 +14,19 @@ clock_observer=emu.add_machine_frame_notifier(function()
 end)`;
 
 async function measure() {
-    const browser = await engines[engine].launch();
+    const browser = engine === 'msedge'
+        ? await engines.chromium.launch({channel: 'msedge', headless: false})
+        : await engines[engine].launch();
     try {
-        const page = await browser.newPage({viewport: {width: 640, height: 480}});
+        // Keep the output at 1080p. Exercise high-DPI scaling at both synthetic refresh rates.
+        const scale = cadence === 'native' ? 1 : 2;
+        const page = await browser.newPage({
+            viewport: {width: 1920 / scale, height: 1080 / scale}, deviceScaleFactor: scale
+        });
         page.on('pageerror', error => console.error(error));
         page.on('console', m => { if (m.type() === 'error') console.error(m.text()); });
         await page.goto(url);
+        await page.evaluate(require('./browser-presentation.cjs'));
         await page.evaluate(({observer, cadence}) => {
             if (cadence !== 'native') {
                 const period = 1000 / Number(cadence);
@@ -53,8 +60,10 @@ async function measure() {
             Module.print = line => {
                 if (!String(line).startsWith('CLOCK ')) { if (/error/i.test(line)) console.error(line); return; }
                 const [,emu,frame] = line.split(' ');
+                const context = Module.gameAudioContext;
                 window.clockSample = {wall: performance.now()/1000, emu: Number(emu), frame: Number(frame),
-                    pcm, rate: Module.gameAudioContext.sampleRate, context: Module.gameAudioContext.state};
+                    pcm, rate: context.sampleRate, context: context.state,
+                    underruns: context.playbackStats?.underrunEvents ?? null};
             };
         }, {observer, cadence});
         await page.click('#start');
@@ -71,6 +80,7 @@ async function measure() {
             const callbackStats = await page.evaluate(([begin, finish]) => {
                 const frames = window.clockCallbacks.filter(([time]) => time >= begin && time < finish);
                 return {
+                    ...window.readPresentation(begin, finish),
                     callbackCount: frames.length,
                     maxGapMs: frames.reduce((max, f) => Math.max(max, f[1]), 0),
                     maxWorkMs: frames.reduce((max, f) => Math.max(max, f[2]), 0),
@@ -79,8 +89,14 @@ async function measure() {
                 };
             }, [start.wall,end.wall]);
             const row = {engine, cadence, run, wall, emu, frames:end.frame-start.frame, pcm,
+                outputUnderruns:end.underruns === null ? null : end.underruns-start.underruns,
                 sampleRate:end.rate, speed:emu/wall, audioSpeed:pcm/wall, ...callbackStats};
             console.log(JSON.stringify(row));
+            assert.deepEqual(row.sizes, ['320x240']);
+            assert.ok(row.scheduledBlocks > 0 && row.maxLeadMs <= 161, 'bounded Web Audio scheduling');
+            if (cadence === 'native')
+                passed &&= row.presentedFps >= 55 && row.frameP95Ms <= 33.4 && row.audioGaps === 0 &&
+                    !row.outputUnderruns && Math.abs(row.scheduledSeconds / wall - 1) <= .01;
             passed &&= wall >= Number(duration)*.95 && Math.abs(row.speed-1)<=.01 && Math.abs(row.audioSpeed-1)<=.01;
             start = end;
         }
@@ -107,11 +123,16 @@ async function measure() {
             }
             await escape();
             await page.waitForFunction(() => document.querySelector('#display').dataset.menu==='1');
+            await page.setViewportSize({width:1280, height:720});
+            await page.waitForFunction(() => Module.SDL3.image.width === 960 && Module.SDL3.image.height === 540 &&
+                Module.canvas.width === 960 && Module.canvas.height === 540);
             const paused = await page.evaluate(() => clockSample.emu);
             await page.waitForTimeout(750);
             assert.ok(Math.abs(await page.evaluate(() => clockSample.emu)-paused)<.12, 'system menu advanced game time');
             await escape();
             await page.waitForFunction(() => document.querySelector('#display').dataset.menu==='0');
+            await page.waitForFunction(() => Module.SDL3.image.width === 320 && Module.SDL3.image.height === 240 &&
+                Module.canvas.width === 320 && Module.canvas.height === 240);
             await page.waitForFunction(t => clockSample.emu>t+.15, paused);
             // Desktop headless engines do not expose tab suspension uniformly.
             // Deliver the same DOM visibility transition to the packaged runtime.
@@ -136,7 +157,7 @@ async function measure() {
             assert.ok(resumed-hidden<.35, 'background time was replayed');
             console.log(JSON.stringify({engine, lifecycle:'menu and simulated visibility resume', resumeAdvance:resumed-hidden}));
         }
-        assert.ok(passed, 'emulated or PCM time differed from wall time by more than 1%');
+        assert.ok(passed, 'game clock, frame delivery or audio continuity missed the target (see measured windows above)');
     } finally {
         await browser.close();
     }

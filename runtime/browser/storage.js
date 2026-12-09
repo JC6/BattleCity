@@ -39,9 +39,11 @@ Module.persistGameState = function persistGameState(message = 'Game saved.') {
 };
 
 Module.stateLoaded = function () {
+    Module.clearGameAudio();
     report('Game loaded.');
 };
 
 Module.stateRewound = function () {
+    Module.clearGameAudio();
     report('Game rewound.');
 };

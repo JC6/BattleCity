@@ -67,7 +67,10 @@ void battlecity_present(running_machine &machine, bool visible)
     previous=visible;
 #ifdef __EMSCRIPTEN__
     if (auto *window=SDL_GetKeyboardFocus()) SDL_SetWindowSize(window,visible ? 960 : 320,visible ? 540 : 240);
-    EM_ASM({ document.getElementById("display").dataset.menu=String($0); }, int(visible));
+    EM_ASM({
+        if ($0) Module.clearGameAudio();
+        document.getElementById("display").dataset.menu=String($0);
+    }, int(visible));
 #elif defined(__ANDROID__)
     auto *env=static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
     auto activity=static_cast<jobject>(SDL_GetAndroidActivity());

@@ -109,6 +109,8 @@ end
 {rewind}
 local ram=manager.machine.devices[":maincpu"].spaces.program
 local tick,p1,p2=0,0,0
+local stage_key,stage_down,stage_up,stage_changes=0,0,0,0
+local previous_key,previous_stage=0,nil
 -- A shot can hit a nearby brick before the next displayed frame.
 p1_launch=ram:install_write_tap({addresses['shots']+3},{addresses['shots']+3},"P1 launch",function(_,value)
   if value==1 then p1=tick+1 end
@@ -118,11 +120,22 @@ p2_launch=ram:install_write_tap({addresses['shots']+7},{addresses['shots']+7},"P
 end)
 emu.register_frame_done(function()
   tick=tick+1
+  if ram:read_u8({addresses['mode']})==6 then
+    local key=ram:read_u8({addresses['pads']}) & 0xc0
+    local stage=ram:read_u8({addresses['stage']})
+    if key~=previous_key then
+      if key==0 then stage_up=tick else stage_key,stage_down=key,tick end
+    end
+    if previous_stage and stage~=previous_stage then stage_changes=stage_changes+1 end
+    previous_key,previous_stage=key,stage
+  else
+    previous_key,previous_stage=0,nil
+  end
   if tick%3~=0 then return end
   local p2_ready=ram:read_u8({addresses['tanks']+16})==1 and
       ram:read_u8({addresses['shots']+7})==0 and ram:read_u8({addresses['shot_blast']+1})==0
   local file=assert(io.open("{directory}/tv-observation.tmp","w"))
-  file:write(table.concat({{{reads},manager.ui.menu_active and 1 or 0,p1,p2,tick,math.floor(manager.machine.time:as_double()*1000000),p2_ready and 1 or 0}},','))
+  file:write(table.concat({{{reads},manager.ui.menu_active and 1 or 0,p1,p2,tick,math.floor(manager.machine.time:as_double()*1000000),p2_ready and 1 or 0,stage_key,stage_down,stage_up,stage_changes}},','))
   file:close()
   assert(os.rename("{directory}/tv-observation.tmp","{directory}/tv-observation"))
 end)
@@ -131,10 +144,12 @@ end)
 
 def state():
     raw = private('cat','files/tv-observation',check=False).strip()
-    if not re.fullmatch(rb'[0-9]+(,[0-9]+){15}', raw):
+    keys = ('mode players selection stage scroll y1 y2 shot1 shot2 ready menu fire1 fire2 frame emu_us '
+            'p2_ready stage_key stage_down stage_up stage_changes').split()
+    fields = raw.split(b',')
+    if len(fields) != len(keys) or not all(field.isdigit() for field in fields):
         return {}
-    keys = 'mode players selection stage scroll y1 y2 shot1 shot2 ready menu fire1 fire2 frame emu_us p2_ready'.split()
-    return dict(zip(keys,map(int,raw.split(b','))))
+    return dict(zip(keys,map(int,fields)))
 
 
 def check(predicate, description):
@@ -267,6 +282,11 @@ def measure_clock(results):
     assert all(row['emu'] > 0 and abs(row['pcm']-row['emu']) < .2 for row in rows)
 
 
+def ending_wav_size():
+    size = private('stat', '-c', '%s', 'files/ending.wav', check=False).strip()
+    return int(size) if size.isdigit() else 0
+
+
 def ending_trace(route):
     # ending.lua writes the CSV on completion and has its own 3,900-frame
     # limit. Slow AVDs can take longer than the host timeout to reach it.
@@ -277,8 +297,7 @@ def ending_trace(route):
         trace = private('cat', 'files/ending.csv', check=False)
         if trace.startswith(b'frame,emu_s,event,value') and b',title,' in trace:
             return trace
-        size_text = private('stat', '-c', '%s', 'files/ending.wav', check=False).strip()
-        size = int(size_text) if size_text.isdigit() else 0
+        size = ending_wav_size()
         if size > last_size:
             if not byte_rate:
                 header = private('head', '-c', '44', 'files/ending.wav', check=False)
@@ -289,7 +308,7 @@ def ending_trace(route):
             last_size = size
             last_progress = time.monotonic()
         time.sleep(.5)
-    raise RuntimeError(f'TV ending {route} stalled at {last_size} WAV bytes')
+    raise RuntimeError(f'TV ending {route} stalled at {last_size} WAV bytes, {device_focus()}')
 
 
 def record_endings(labels, directory, results, write_private, routes=('neutral','record','skip-over','coop-stage42','coop-stage18')):
@@ -305,8 +324,12 @@ def record_endings(labels, directory, results, write_private, routes=('neutral',
         shim = 'local getenv=os.getenv; local env={'+entries+'}; os.getenv=function(k) return env[k] or getenv(k) end\n'
         write_private('tv-observer.lua', shim + script)
         write_private('nes.ini',f'autoboot_delay 0\nautoboot_script {directory}/tv-observer.lua\nwavwrite {directory}/ending.wav\n')
-        adb('shell','am','start','-W','-a','android.intent.action.MAIN',
-            '-c','android.intent.category.LEANBACK_LAUNCHER','-n',PACKAGE+'/.GameActivity')
+        try:
+            launch_until(lambda: ending_wav_size() > 44 or
+                         private('cat','files/ending.csv',check=False).startswith(b'frame,emu_s,event,value'),
+                         f'TV ending {route} recording')
+        except RuntimeError as error:
+            raise RuntimeError(f'{error}, WAV bytes={ending_wav_size()}') from error
         trace = ending_trace(route)
         if route=='coop-stage42':
             assert b',two-player-title,15000/68100/45800' in trace
@@ -336,27 +359,43 @@ def focused_window():
     return full_component(match[1]) if match else window
 
 
+def device_focus():
+    pid = adb('shell','pidof','-s',PACKAGE,check=False).decode().strip()
+    return f'focus={focused_window()}, PID={pid or "none"}'
+
+
+def launch_until(read, description):
+    next_focus = time.monotonic() + 3
+    dismissed = False
+
+    def progress():
+        nonlocal next_focus, dismissed
+        result = read()
+        if not result and not dismissed and time.monotonic() >= next_focus:
+            next_focus = time.monotonic() + 3
+            if focused_window() == full_component('com.google.android.tvlauncher/.dialog.ShowDialogsActivity'):
+                adb('shell','input','keyevent','KEYCODE_BACK')
+                start_fixture()
+                dismissed = True
+        return result
+
+    try:
+        start_fixture()
+        return wait(progress, bool, description)
+    except (RuntimeError, subprocess.SubprocessError) as error:
+        raise RuntimeError(f'{error}, {device_focus()}') from error
+
+
 def launch():
     private('rm','-f','files/tv-observation')
-    start_fixture()
-    launched=time.monotonic()
-    def read():
-        nonlocal launched
-        row=state()
-        if row or time.monotonic()-launched<3:
-            return row
-        current=focused_window()
-        if 'com.google.android.tvlauncher' in current and 'ShowDialogsActivity' in current and adb('shell','pidof',PACKAGE,check=False).strip():
-            print('Dismissed Google TV launcher promotion during cold start',flush=True)
-            adb('shell','input','keyevent','KEYCODE_BACK')
-            start_fixture()
-        launched=time.monotonic()
-        return row
-    wait(read,lambda s:s and s['mode']==0 and not s['scroll'] and s['ready'],'cold title')
+    launch_until(state, 'cold start')
+    check(lambda s:s['mode']==0 and not s['scroll'] and s['ready'],'cold title')
 
 
 def start_fixture():
-    adb('shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN',
+    # Each caller waits for game output or focus. Waiting here for the first
+    # Android draw would prevent that caller from handling a launcher dialog.
+    adb('shell', 'am', 'start', '-a', 'android.intent.action.MAIN',
         '-c', 'android.intent.category.LEANBACK_LAUNCHER', '-n', PACKAGE+'/.GameActivity')
 
 

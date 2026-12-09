@@ -25,3 +25,146 @@
  			}
  		else
  			linkoptions {
+--- a/src/osd/sdl3/window.cpp
++++ b/src/osd/sdl3/window.cpp
+@@ -863,8 +863,10 @@
+ 		SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, work.top() + (work.height() - temp.height()) / 2);
+ 		SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, temp.width());
+ 		SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, temp.height());
++#ifndef __EMSCRIPTEN__
+ 		SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+ 		SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
++#endif
+ 	}
+ 
+ 	if (fullscreen())
+@@ -918,6 +920,12 @@
+ 		return 1;
+ 	}
+ 
++#ifdef __EMSCRIPTEN__
++	// SDL uses the canvas CSS bounds at creation. Keep software drawing at
++	// game resolution and let the browser composite it into the viewport.
++	SDL_SetWindowSize(sdlwindow, 320, 240);
++#endif
++
+ 	if (attach_window)
+ 	{
+ #ifdef SDLMAME_X11
+--- a/src/devices/video/ppu2c0x.cpp
++++ b/src/devices/video/ppu2c0x.cpp
+@@ -671,6 +671,36 @@
+ }
+ 
+ 
++#ifdef __EMSCRIPTEN__
++namespace {
++// Decode four background pixels per lookup. The mapper still supplies both
++// plane bytes for every tile, including repeated tiles and empty sky.
++struct background_quads
++{
++	std::array<u32, 4> pens{};
++	std::array<std::array<u32, 4>, 256> pixels{};
++
++	void update(std::array<u32, 4> const &colors)
++	{
++		if (pens == colors)
++			return;
++		pens = colors;
++		for (unsigned planes = 0; planes < pixels.size(); ++planes)
++			for (unsigned x = 0; x < 4; ++x)
++				pixels[planes][x] = pens[BIT(planes, 3 - x) | (BIT(planes, 7 - x) << 1)];
++	}
++};
++
++constexpr auto background_priority = [] {
++	std::array<std::array<u8, 8>, 256> rows{};
++	for (unsigned bits = 0; bits < rows.size(); ++bits)
++		for (unsigned x = 0; x < 8; ++x)
++			rows[bits][x] = (bits & (0x80 >> x)) ? 2 : 0;
++	return rows;
++}();
++} // anonymous namespace
++#endif
++
+ // m_refresh_data is important as it is updated during rendering, and overwritten when you write new scroll values
+ // making raster effects more complex than on other systems
+ // https://retrocomputing.stackexchange.com/questions/1898/how-can-i-create-a-split-scroll-effect-in-an-nes-game
+@@ -693,6 +723,22 @@
+ 	int start_x = (m_x_fine ^ 0x07) - 7;
+ 	u32* dest = &m_bitmap.pix(m_scanline, start_x);
+ 
++#ifdef __EMSCRIPTEN__
++	bool const standard_tiles = (type() == PPU_2C02);
++	static thread_local std::array<background_quads, 4> palettes;
++	if (standard_tiles)
++	{
++		u32 const background = pen_color(apply_grayscale_and_emphasis(m_back_color));
++		for (unsigned i = 0; i < palettes.size(); ++i)
++		{
++			std::array<u32, 4> colors{background};
++			for (unsigned j = 1; j < colors.size(); ++j)
++				colors[j] = pen_color(apply_grayscale_and_emphasis(m_palette_ram[i * 4 + j]));
++			palettes[i].update(colors);
++		}
++	}
++#endif
++
+ 	m_tilecount = 0;
+ 
+ 	/* draw the 32 or 33 tiles that make up a line */
+@@ -724,7 +770,22 @@
+ 			// plus something that accounts for y
+ 			address += scroll_y_fine;
+ 
+-			draw_tile(line_priority, color_byte, color_bits, address, start_x, m_back_color, dest);
++#ifdef __EMSCRIPTEN__
++			if (standard_tiles && start_x >= 0 && start_x + 8 <= VISIBLE_SCREEN_WIDTH)
++			{
++				unsigned const color = (color_byte >> color_bits) & 3;
++				ppu2c0x_device::read_tile_plane_data(address, color);
++				u8 const lo = m_planebuf[0], hi = m_planebuf[1];
++				m_planebuf[0] = m_planebuf[1] = 0;
++				auto const &quads = palettes[color].pixels;
++				std::copy_n(quads[(hi & 0xf0) | (lo >> 4)].data(), 4, dest);
++				std::copy_n(quads[((hi & 15) << 4) | (lo & 15)].data(), 4, dest + 4);
++				std::copy_n(background_priority[lo | hi].data(), 8, line_priority + start_x);
++				dest += 8;
++			}
++			else
++#endif
++				draw_tile(line_priority, color_byte, color_bits, address, start_x, m_back_color, dest);
+ 
+ 			start_x += 8;
+ 
+@@ -965,6 +1026,30 @@
+ 		if (!(m_regs[PPU_CONTROL1] & PPU_CONTROL1_SPRITES))
+ 			continue;
+ 
++#ifdef __EMSCRIPTEN__
++		if (type() == PPU_2C02)
++		{
++			// Standard OAM pixels use the same two planes in either direction.
++			u8 const lo = m_planebuf[0], hi = m_planebuf[1];
++			m_planebuf[0] = m_planebuf[1] = 0;
++			int const end = std::min(sprite_xpos + 8, VISIBLE_SCREEN_WIDTH);
++			for (int x = std::max(first_pixel, sprite_xpos); x < end; ++x)
++			{
++				int const bit = flipx ? x - sprite_xpos : 7 - (x - sprite_xpos);
++				u8 const pixel = BIT(lo, bit) | (BIT(hi, bit) << 1);
++				if (!pixel)
++					continue;
++				u8 &priority = line_priority[x];
++				if (!(priority & (pri ? 3 : 1)))
++					ppu2c0x_device::draw_sprite_pixel(x, color, 0, pixel, m_bitmap);
++				if (!sprite_index && x < 255 && (priority & 2))
++					m_regs[PPU_STATUS] |= PPU_STATUS_SPRITE0_HIT;
++				priority |= 1;
++			}
++			continue;
++		}
++#endif
++
+ 		if (pri)
+ 		{
+ 			/* draw the low-priority sprites */

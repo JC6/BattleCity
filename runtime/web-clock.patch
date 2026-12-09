@@ -1,14 +1,18 @@
 --- a/src/emu/machine.cpp
 +++ b/src/emu/machine.cpp
-@@ -1451,37 +1451,77 @@
+@@ -1491,37 +1491,90 @@
  
  running_machine * running_machine::emscripten_running_machine;
  
 +// Only the last complete emulated screen in a callback can reach the display.
-+static attotime browser_deadline;
++static unsigned browser_frames_left;
++static attotime browser_frame_period;
 +bool emscripten_intermediate_frame(running_machine &machine)
 +{
-+	return !machine.paused() && machine.time() + attotime::from_hz(60) < browser_deadline;
++	if (machine.paused() || browser_frames_left <= 1)
++		return false;
++	--browser_frames_left;
++	return true;
 +}
 +
  void running_machine::emscripten_main_loop()
@@ -54,8 +58,17 @@
 +		if (interrupted || scheduler.time() != previous_emu)
 +			target = scheduler.time();
 +		target += interrupted ? attotime::from_hz(60) : attotime::from_double(elapsed_ms / 1000.0);
-+		// Bound work per callback while retaining debt after a foreground stall.
-+		browser_deadline = std::min(target, scheduler.time() + attotime::from_msec(250));
++		// A callback that ends just before vblank has done the work without
++		// presenting it. Step in complete NES frames and keep fractional wall
++		// time in target. The quarter-frame margin absorbs display jitter.
++		auto const debt = (target - scheduler.time()).as_double() / browser_frame_period.as_double();
++		unsigned frames = 1;
++		if (debt < 0.25)
++			frames = 0;
++		else if (debt >= 1.75)
++			frames = unsigned(std::min(debt + 0.25, 4.0));
++		browser_frames_left = frames;
++		auto const browser_deadline = scheduler.time() + browser_frame_period * frames;
 +
 +		while (!machine->m_paused && !machine->scheduled_event_pending() && scheduler.time() < browser_deadline)
  		{
@@ -89,8 +102,12 @@
  
  	// cancel the emscripten loop if the system has been told to exit
  	if (machine->exit_pending())
-@@ -1495,6 +1533,8 @@
+@@ -1533,8 +1586,12 @@
+ void running_machine::emscripten_set_running_machine(running_machine *machine)
+ {
  	emscripten_running_machine = machine;
++	auto const *screen = screen_device_enumerator(machine->root_device()).first();
++	browser_frame_period = screen ? screen->frame_period() : attotime::from_hz(60);
  	EM_ASM (
  		JSMESS.running = true;
 +		document.addEventListener("visibilitychange", () => { Module.clockVisibilityChanged = true; });
@@ -111,8 +128,8 @@
  void sdl_osd_interface::update(bool skip_redraw)
  {
 +#ifdef __EMSCRIPTEN__
-+	if (!skip_redraw)
-+		skip_redraw = emscripten_intermediate_frame(machine());
++	if (emscripten_intermediate_frame(machine()))
++		skip_redraw = true;
 +#endif
  	osd_common_t::update(skip_redraw);
  

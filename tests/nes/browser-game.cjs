@@ -90,8 +90,6 @@ async function start(page, entry = url) {
                 message.slice(11).split(',').map(Number);
             window.gameState = {mode, selection, stage, players, frame, y1, y2, cursor, design, board, shot1, shot2, shield, titleScroll, idleTimer, custom};
             if (window.observePress) window.observePress();
-            if (shot1) window.seenShot1 = true;
-            if (shot2) window.seenShot2 = true;
         };
     }, observer);
     await page.keyboard.press('Enter');
@@ -584,7 +582,13 @@ async function verifySoloControls(page, suite) {
         return [...pixels].filter((_, i) => i%4 === 0);
     });
     assert.ok(scanRows.includes(98) && scanRows.includes(73), 'scan lines should alternate in the grey border: '+scanRows);
-    await press(page, 'j', () => window.seenShot1);
+    // The original match can finish during the settings walkthrough. Exercise
+    // firing and rewind on a fresh battlefield, after the tank has spawned.
+    await start(page);
+    await press(page, 'Enter', () => gameState.mode === 6);
+    await press(page, 'Enter', () => gameState.mode === 1 && gameState.players === 1 && gameState.y1 === 192);
+    await press(page, 'w', () => gameState.y1 < 188);
+    await press(page, 'j', () => gameState.mode === 1 && gameState.shot1 === 1);
     // Two consecutive R presses must land on different saved positions even
     // when the automation driver takes over a second to send the next key.
     await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 5000)));
@@ -783,7 +787,7 @@ async function verify(engine, suite) {
         await press(page, 'Enter', () => gameState.mode === 1 && gameState.players === 2);
         await press(page, 'w', () => gameState.y1 < 188);
         await press(page, 'ArrowUp', () => gameState.y2 < 188);
-        await press(page, 'n', () => window.seenShot2);
+        await press(page, 'n', () => gameState.mode === 1 && gameState.shot2 === 1);
         await press(page, 'Enter', () => gameState.mode === 5);
         const stopped = await page.evaluate(() => gameState.y2);
         await page.keyboard.down('ArrowUp');
