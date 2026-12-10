@@ -501,15 +501,13 @@ async function verifySoloControls(page, suite) {
     const titleY=await page.evaluate(() => creditTitleY());
     await page.waitForFunction(y => creditTitleY()>0 && creditTitleY()<y-12,titleY);
     await capture(page, 'staff-credits');
-    // Once fast scrolling reaches the producer card there are four seconds
-    // to see it before the menu returns to the Settings page.
+    // The roll advances by at most 250 ms per draw and holds the last card
+    // for four seconds. Drive the real menu in smaller clock steps so even
+    // a slow 1080p software renderer can observe the entire roll.
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()+5000)));
     await page.keyboard.down('ArrowDown');
     try {
-        await page.waitForTimeout(21100);
-        await capture(page,'staff-credits-middle');
-        // Screenshot capture time varies across browsers. Watch the card
-        // immediately and require the producer line to settle at the centre.
-        await page.waitForFunction(() => {
+        function producerCardHeld() {
             const canvas=document.createElement('canvas');
             canvas.width=320; canvas.height=180;
             const ctx=canvas.getContext('2d'); ctx.drawImage(Module.canvas,0,0,320,180);
@@ -525,9 +523,19 @@ async function verifySoloControls(page, suite) {
             if (!centered) { window.producerCenteredSince=undefined; return false; }
             window.producerCenteredSince ??= performance.now();
             return performance.now()-window.producerCenteredSince>=320;
-        },null,{polling:80,timeout:120000});
+        }
+        let held=false;
+        for (let elapsed=200; elapsed<=70000 && !held; elapsed+=200) {
+            await page.clock.fastForward(200);
+            if (elapsed===21200) await capture(page,'staff-credits-middle');
+            if (elapsed>=21200) held=await page.evaluate(producerCardHeld);
+        }
+        assert.ok(held, 'fast-scrolled producer credit did not hold at the centre');
         await capture(page,'staff-credits-final');
-    } finally { await page.keyboard.up('ArrowDown'); }
+    } finally {
+        await page.keyboard.up('ArrowDown');
+        await page.clock.resume();
+    }
     // Credits return to the four Settings cards. Wait for all four blue
     // card edges before sending navigation to the newly active menu.
     await page.waitForFunction(() => {

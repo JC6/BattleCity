@@ -16,8 +16,10 @@
 #include <sys/stat.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include <emscripten/html5.h>
 struct SDL_Window;
 extern "C" SDL_Window *SDL_GetKeyboardFocus();
+extern "C" bool SDL_GetWindowSize(SDL_Window *,int *,int *);
 extern "C" bool SDL_SetWindowSize(SDL_Window *,int,int);
 #elif defined(__ANDROID__)
 #include <jni.h>
@@ -63,15 +65,32 @@ void battlecity_present(running_machine &machine, bool visible)
     EM_ASM({ Module.activePlayers=$0; }, players);
 #endif
     static bool previous=false;
+#ifdef __EMSCRIPTEN__
+    if (!visible && !previous) return;
+    if (previous!=visible) {
+        EM_ASM({
+            if ($0) Module.clearGameAudio();
+            document.getElementById("display").dataset.menu = String($0);
+        }, int(visible));
+    }
+    auto *window=SDL_GetKeyboardFocus();
+    if (!window) return;
+    int width=320, height=240;
+    if (visible) {
+        double css_width, css_height;
+        if (emscripten_get_element_css_size("#display",&css_width,&css_height)!=EMSCRIPTEN_RESULT_SUCCESS) return;
+        double const scale=emscripten_get_device_pixel_ratio();
+        width=std::max(1L,std::lround(css_width*scale));
+        height=std::max(1L,std::lround(css_height*scale));
+    }
+    int current_width, current_height;
+    if (!SDL_GetWindowSize(window,&current_width,&current_height)) return;
+    if ((width!=current_width || height!=current_height) && !SDL_SetWindowSize(window,width,height)) return;
+    previous=visible;
+#else
     if (previous==visible) return;
     previous=visible;
-#ifdef __EMSCRIPTEN__
-    if (auto *window=SDL_GetKeyboardFocus()) SDL_SetWindowSize(window,visible ? 960 : 320,visible ? 540 : 240);
-    EM_ASM({
-        if ($0) Module.clearGameAudio();
-        document.getElementById("display").dataset.menu=String($0);
-    }, int(visible));
-#elif defined(__ANDROID__)
+#ifdef __ANDROID__
     auto *env=static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
     auto activity=static_cast<jobject>(SDL_GetAndroidActivity());
     if (!activity) return;
@@ -80,6 +99,7 @@ void battlecity_present(running_machine &machine, bool visible)
     env->CallVoidMethod(activity,method,jboolean(visible));
     env->DeleteLocalRef(type);
     env->DeleteLocalRef(activity);
+#endif
 #endif
 }
 

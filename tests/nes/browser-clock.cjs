@@ -13,6 +13,34 @@ clock_observer=emu.add_machine_frame_notifier(function()
     print(string.format("CLOCK %.8f %d",m.time:as_double(),m.screens[":screen"]:frame_number()))
 end)`;
 
+async function checkMenuViewport(page, scale) {
+    async function toggleMenu(visible) {
+        await page.keyboard.down('Escape');
+        try {
+            await page.waitForFunction(show => document.querySelector('#display').dataset.menu === (show ? '1' : '0'), visible);
+        } finally {
+            await page.keyboard.up('Escape');
+        }
+    }
+    async function waitForSurface(width, height) {
+        await page.waitForFunction(([w,h]) => Module.SDL3.image.width === w && Module.SDL3.image.height === h &&
+            Module.canvas.width === w && Module.canvas.height === h, [width,height]);
+    }
+    await toggleMenu(true);
+    await waitForSurface(1920,1080);
+    // The extra viewport height should stay outside the 16:9 menu.
+    await page.setViewportSize({width:1280/scale, height:800/scale});
+    await waitForSurface(1280,720);
+    const paused = await page.evaluate(() => clockSample.emu);
+    await page.waitForTimeout(750);
+    assert.ok(Math.abs(await page.evaluate(() => clockSample.emu)-paused)<.12, 'system menu advanced game time');
+    await toggleMenu(false);
+    await waitForSurface(320,240);
+    await page.setViewportSize({width:1920/scale, height:1080/scale});
+    await page.waitForFunction(t => clockSample.emu>t+.15, paused);
+    await waitForSurface(320,240);
+}
+
 async function measure() {
     const browser = engine === 'msedge'
         ? await engines.chromium.launch({channel: 'msedge', headless: false})
@@ -116,24 +144,9 @@ async function measure() {
             const audioLag = wall - (afterStall.pcm - beforeStall.pcm) / afterStall.rate;
             console.log(JSON.stringify({engine, lifecycle:'foreground stall', gameLag, audioLag}));
             assert.ok(Math.abs(gameLag) < .2 && Math.abs(audioLag) < .2, 'foreground stall permanently lost game or audio time');
-            async function escape() {
-                await page.keyboard.down('Escape');
-                await page.waitForTimeout(150);
-                await page.keyboard.up('Escape');
-            }
-            await escape();
-            await page.waitForFunction(() => document.querySelector('#display').dataset.menu==='1');
-            await page.setViewportSize({width:1280, height:720});
-            await page.waitForFunction(() => Module.SDL3.image.width === 960 && Module.SDL3.image.height === 540 &&
-                Module.canvas.width === 960 && Module.canvas.height === 540);
-            const paused = await page.evaluate(() => clockSample.emu);
-            await page.waitForTimeout(750);
-            assert.ok(Math.abs(await page.evaluate(() => clockSample.emu)-paused)<.12, 'system menu advanced game time');
-            await escape();
-            await page.waitForFunction(() => document.querySelector('#display').dataset.menu==='0');
-            await page.waitForFunction(() => Module.SDL3.image.width === 320 && Module.SDL3.image.height === 240 &&
-                Module.canvas.width === 320 && Module.canvas.height === 240);
-            await page.waitForFunction(t => clockSample.emu>t+.15, paused);
+        }
+        await checkMenuViewport(page, scale);
+        if (cadence === 'native') {
             // Desktop headless engines do not expose tab suspension uniformly.
             // Deliver the same DOM visibility transition to the packaged runtime.
             const hidden = await page.evaluate(() => {
