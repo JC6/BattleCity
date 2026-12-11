@@ -590,6 +590,10 @@ async function verifySoloControls(page, suite) {
         return [...pixels].filter((_, i) => i%4 === 0);
     });
     assert.ok(scanRows.includes(98) && scanRows.includes(73), 'scan lines should alternate in the grey border: '+scanRows);
+    await verifyRewind(page);
+}
+
+async function verifyRewind(page, delayMs = 0) {
     // The original match can finish during the settings walkthrough. Exercise
     // firing and rewind on a fresh battlefield, after the tank has spawned.
     await start(page);
@@ -601,41 +605,44 @@ async function verifySoloControls(page, suite) {
     // when the automation driver takes over a second to send the next key.
     await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now() + 5000)));
     try {
-        await page.clock.runFor(1100);
-        const origin = await page.evaluate(() => gameState.y1);
+        const start = await page.evaluate(() => ({index: checkpoints.length, y: gameState.y1}));
+        await page.clock.runFor(1100 + delayMs);
+        let expected;
         await page.keyboard.down('w');
-        let moved = false;
         try {
-            for (let elapsed = 0; elapsed < 4000 && !moved; elapsed += 100) {
+            for (let elapsed = 0; elapsed < 4000 && !expected; elapsed += 100) {
                 await page.clock.runFor(100);
-                moved = await page.evaluate(y => {
-                    const saves = checkpoints.filter(p => p.kind === 'save');
-                    return saves.length >= 3 && gameState.y1 <= y - 24 && saves.at(-1).y < saves.at(-2).y;
-                }, origin);
+                expected = await page.evaluate(({index, y}) => {
+                    const saves = checkpoints.slice(index).filter(p => p.kind === 'save');
+                    if (saves.length < 3 || gameState.mode !== 1 || gameState.y1 > y - 24) return null;
+                    // MAME steps back from the newest capture before loading.
+                    const [older, newer] = saves.slice(-3);
+                    return older.y > newer.y && newer.y >= gameState.y1 ? [newer, older] : null;
+                }, start);
             }
         } finally {
             await page.keyboard.up('w');
         }
-        assert.ok(moved, 'two distinct tank positions must be saved before rewind');
-        const advanced = await page.evaluate(() => gameState.y1);
-        const prior = await page.evaluate(() => checkpoints.length);
-        for (let step = 0; step < 2; step++) {
+        assert.ok(expected, 'two distinct in-battle checkpoints must be reachable before rewind');
+        for (const {stamp, y} of expected) {
+            const prior = await page.evaluate(() => checkpoints.length);
             await page.keyboard.down('r');
+            try {
+                await page.clock.runFor(64);
+            } finally {
+                await page.keyboard.up('r');
+            }
             await page.clock.runFor(64);
-            await page.keyboard.up('r');
-            await page.clock.runFor(64);
+            const loads = await page.evaluate(i => checkpoints.slice(i).filter(p => p.kind === 'load'), prior);
+            assert.deepEqual(loads, [{kind: 'load', stamp, match: 1, y}]);
         }
-        const loads = await page.evaluate(i => checkpoints.slice(i).filter(p => p.kind === 'load'), prior);
-        assert.equal(loads.length, 2);
-        assert.ok(loads.every(p => p.match === 1) && loads[1].stamp < loads[0].stamp, JSON.stringify(loads));
-        assert.ok(loads[1].y > advanced, JSON.stringify({origin, advanced, loads}));
     } finally {
         await page.clock.resume();
     }
     const restored = await page.evaluate(() => gameState.y1);
     await page.keyboard.down('s');
     try {
-        await page.waitForFunction(y => gameState.y1 > y || gameState.y1 === 192, restored);
+        await page.waitForFunction(y => gameState.mode === 1 && gameState.y1 > y, restored);
     } finally {
         await page.keyboard.up('s');
     }
@@ -745,6 +752,14 @@ async function verify(engine, suite) {
     const browser = await engine.launch();
     try {
         const page = await browser.newPage();
+        if (suite === 'rewind') {
+            await page.clock.install();
+            for (const delayMs of [0, 350, 700]) {
+                await verifyRewind(page, delayMs);
+                console.log(engine.name() + ' passed consecutive rewinds with an extra ' + delayMs + ' ms before movement');
+            }
+            return;
+        }
         if (suite === 'interruptions') {
             await verifyInterruptions(page);
             console.log(engine.name()+' passed focus recovery, manual pause and Construction loss reset');
@@ -888,8 +903,8 @@ async function verify(engine, suite) {
     if (!url) throw new Error('Serve the packaged site and pass its URL');
     const requested = process.argv[4];
     const suite = process.argv[5];
-    if (suite && !['controls', 'menu-samples', 'interruptions'].includes(suite) && (requested !== 'chromium' || !['attract', 'opening', 'combat', 'ending', 'campaign', 'game', 'audio'].includes(suite))) {
-        throw new Error('Use controls, menu-samples for either browser, or attract, opening, combat, ending, campaign, game or audio for Chromium');
+    if (suite && !['controls', 'menu-samples', 'interruptions', 'rewind'].includes(suite) && (requested !== 'chromium' || !['attract', 'opening', 'combat', 'ending', 'campaign', 'game', 'audio'].includes(suite))) {
+        throw new Error('Use controls, menu-samples, interruptions or rewind for either browser, or attract, opening, combat, ending, campaign, game or audio for Chromium');
     }
     for (const engine of [chromium, webkit]) {
         if (!requested || engine.name() === requested) await verify(engine, suite);
