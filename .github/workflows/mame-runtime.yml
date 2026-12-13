@@ -288,9 +288,18 @@ jobs:
         run: |
           mkdir -p deliverable
           apk=deliverable/tv-armeabi-v7a.apk
-          cp runtime/android/build/outputs/apk/debug/BattleCityRuntime-debug.apk "$apk"
+          cp runtime/android/build/outputs/apk/debug/BattleCity-debug.apk "$apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -Fx "sdkVersion:'34'"
+          info=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk")
+          grep -Fx "sdkVersion:'34'" <<< "$info"
+          grep -F "package: name='org.jiangc.bc' " <<< "$info"
+          grep -Fx "application-label:'Battle City'" <<< "$info"
+          grep -Fx "application-label-zh:'坦克大战'" <<< "$info"
+          grep -F "leanback-launchable-activity: name='org.jiangc.bc.GameActivity' " <<< "$info"
+          unzip -p "$apk" lib/armeabi-v7a/libmain.so > "$RUNNER_TEMP/libmain.so"
+          symbols=$(nm -D --defined-only -j "$RUNNER_TEMP/libmain.so")
+          grep -Fx Java_org_jiangc_bc_GameActivity_activePlayers <<< "$symbols"
+          grep -Fx Java_org_jiangc_bc_GameActivity_setHostHold <<< "$symbols"
           python3 tests/nes/package.py "$apk" "build/shared/$CARTRIDGE.nes"
       - uses: actions/upload-artifact@v7
         with:

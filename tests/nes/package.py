@@ -40,13 +40,12 @@ def verify(archive, cartridge):
             assert len(entries) == 1 and package.read(entries[0]) == (images/name).read_bytes(), name
         icon = images.parent/'drawable-xhdpi/game_icon.png'
         if archive.suffix == '.apk':
-            for folder, name, size in (('drawable-xhdpi', 'game_icon', (160,160)),
-                                       ('drawable-xhdpi', 'game_banner', (320,180)),
-                                       ('drawable-zh-xhdpi', 'game_banner', (320,180))):
-                entries = [path for path in package.namelist()
-                           if path.startswith('res/'+folder+'-') and path.endswith('/'+name+'.png')]
-                assert len(entries) == 1, (folder, name, entries)
-                assert unpack_from('>II', package.read(entries[0]), 16) == size, entries[0]
+            for name, size in (('game_icon.png', (160,160)), ('game_banner.png', (320,180))):
+                entries = [p for p in package.namelist() if p.startswith('res/') and p.endswith('/'+name)]
+                assert len(entries) == 1 and entries[0].startswith('res/drawable-xhdpi-'), (name, entries)
+                data = package.read(entries[0])
+                assert unpack_from('>II', data, 16) == size, entries[0]
+                assert data == (icon.parent / name).read_bytes(), f'Unexpected APK artwork: {name}'
             assert package.read('assets/game.nes') == contents, 'APK cartridge differs'
             assert package.read('assets/cartridge.id').decode() == identity, 'APK save identity differs'
             names = set(package.namelist())

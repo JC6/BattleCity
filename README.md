@@ -7,9 +7,11 @@ Web 与 Android TV 共用一张由 cc65 编译的 NES 卡带，运行在同一�
 | 目标 | 从仓库根目录构建 | 产物 |
 | --- | --- | --- |
 | Web | `bash tools/build-mame-runtime.sh web` | `build/mame-runtime/web/battlecity-web.zip` |
-| Android TV（32 位 ARM，Android 14 及以上） | `bash tools/build-mame-runtime.sh android` | `runtime/android/build/outputs/apk/debug/BattleCityRuntime-debug.apk` |
+| Android TV（32 位 ARM，Android 14 及以上） | `bash tools/build-mame-runtime.sh android` | `runtime/android/build/outputs/apk/debug/BattleCity-debug.apk` |
 
-Android TV 2.1.0（版本代码 3）在中文桌面显示「坦克大战」，其他语言显示 Battle City。Android 14 的 32 位电视应下载 GitHub Actions 中的 `game-tv-armeabi-v7a` 附件，解压后安装 `tv-armeabi-v7a.apk`。覆盖安装需要安装包签名一致。
+Android TV 2.1.0（版本代码 3）的应用 ID 为 `org.jiangc.bc`。电视横幅只显示坦克，系统应用名在中文环境中为「坦克大战」，其他语言为 Battle City。从 GitHub Actions 下载 `game-tv-armeabi-v7a`，解压后安装 `tv-armeabi-v7a.apk`。
+
+如果电视上还装着 `org.jiangc.bc.runtime`，桌面可能出现两个同名入口。两个应用的存档和设置相互独立，安装时不会迁移或删除原有数据。覆盖安装同一应用需要签名一致。
 
 Web 版下载 `game-web`，解压其中的 `BattleCity-Web.zip` 并通过 HTTP 打开。打开页面后会预下载游戏，按 Enter 启动。首帧显示前保留标题画面。下载中断后再按 Enter 补下载缺失分片。若引擎启动失败，按 Enter 重新加载页面，加载后再按 Enter 启动。WASD 移动，J 或 K 开火。游戏与系统菜单保留英文。Android TV 支持通用手柄、Switch Pro 和配对 Joy-Con。
 

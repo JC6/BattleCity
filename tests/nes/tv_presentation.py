@@ -40,11 +40,16 @@ def fields(raw):
         yield number, value
 
 
+def is_game_surface(name, package):
+    # A second installation such as <package>.runtime can own a different buffer.
+    return ('SurfaceView' in name and 'Background for SurfaceView' not in name
+            and re.search(r'(?<![\w.])' + re.escape(package) + r'(?![\w.])', name) is not None)
+
+
 def surface_receipts(raw, package):
     # TracePacket.graphics_frame_event (57), BufferEvent.PRESENT_FENCE (8).
     layers = defaultdict(dict)
     clocks = []
-    owner = re.compile(r'(?<![\w.])' + re.escape(package) + r'(?![\w.])')
     for number, packet in fields(memoryview(raw)):
         if number != 1:
             continue
@@ -59,8 +64,7 @@ def surface_receipts(raw, package):
         event = dict(fields(packet[57]))
         buffer = dict(fields(event.get(1, b'')))
         name = bytes(buffer.get(3, b'')).decode(errors='replace')
-        if (buffer.get(2) != 8 or 1 not in buffer or 'SurfaceView' not in name
-                or 'Background for SurfaceView' in name or not owner.search(name)):
+        if buffer.get(2) != 8 or 1 not in buffer or not is_game_surface(name, package):
             continue
         observed = layers[name]
         frame = buffer[1]

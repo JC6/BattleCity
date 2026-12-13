@@ -34,8 +34,7 @@ public final class TvGamepads implements ControllerManager.Listener {
     public TvGamepads(Activity activity, Session session) {
         this.activity = activity;
         this.session = session;
-        devices = new ControllerManager(activity, null, Log.isLoggable(TAG, Log.DEBUG));
-        devices.attach(this);
+        devices = new ControllerManager(activity, this, Log.isLoggable(TAG, Log.DEBUG));
         current = this;
     }
 
@@ -60,7 +59,7 @@ public final class TvGamepads implements ControllerManager.Listener {
     }
 
     public boolean key(KeyEvent event) {
-        return owns(event.getDevice()) && devices.key(event, true);
+        return owns(event.getDevice()) && devices.key(event);
     }
 
     public boolean motion(MotionEvent event) {
@@ -81,7 +80,7 @@ public final class TvGamepads implements ControllerManager.Listener {
     public int connectedPlayers() { return connectedPlayers; }
 
     public void releaseButtons() {
-        devices.clear();
+        devices.hub.clear();
         onInputChanged();
     }
 
@@ -147,7 +146,7 @@ public final class TvGamepads implements ControllerManager.Listener {
         if (heldPlayers != 0) updateHold();
     }
 
-    @Override public void onButtons(int id, EnumSet<Button> pressed, boolean gamepad) {
+    @Override public void onButtons(int id, EnumSet<Button> pressed) {
         int player = devices.hub.player(id);
         if (heldPlayers != 0 && player == (disconnected >= 0 ? disconnected : 0)
                 && pressed.contains(Button.START) && readyToResume()) resumePlayer = player;

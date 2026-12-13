@@ -37,7 +37,7 @@ def stage = tasks.register('stageCartridge', Sync) {
 dependencies { testImplementation 'junit:junit:4.13.2' }
 
 android {
-    namespace = 'org.jiangc.bc.runtime'
+    namespace = 'org.jiangc.bc'
     compileSdk = 34
     enableKotlin = false
     ndkVersion = '28.2.13676358'
@@ -49,7 +49,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     defaultConfig {
-        applicationId = 'org.jiangc.bc.runtime'
+        applicationId = 'org.jiangc.bc'
         minSdk = 34
         targetSdk = 34
         versionCode = 3

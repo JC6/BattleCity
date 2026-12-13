@@ -3,7 +3,8 @@ import copy
 import unittest
 from unittest.mock import patch
 
-from tv_fluency import SCENES, summarize, underrun_delta
+import television as tv
+from tv_fluency import SCENES, game_buffer, summarize, underrun_delta
 from tv_presentation import monotonic_ns, surface_receipts
 
 
@@ -31,18 +32,31 @@ def window(run):
 
 
 class FluencyTest(unittest.TestCase):
+    def test_surface_flinger_ignores_other_installations_and_backgrounds(self):
+        def layer(name, width, height):
+            return f'* Layer {name}(BLAST)\n  geomBufferSize=[0 0 {width} {height}]\n'.encode()
+        other = layer(f'SurfaceView[{tv.PACKAGE}.runtime/.GameActivity]', 1280, 720)
+        current = f'SurfaceView[{tv.PACKAGE}/.GameActivity]'
+        other += layer('Background for ' + current, 1920, 1080)
+        with patch.object(tv, 'adb', return_value=other + layer(current, 256, 240)):
+            self.assertEqual(game_buffer(), (256, 240))
+        with patch.object(tv, 'adb', return_value=other):
+            with self.assertRaisesRegex(RuntimeError, 'No active game SurfaceView'):
+                game_buffer()
+
     def test_trace_clocks(self):
         def clock(source, stamp):
             return field(1, field(1, source)+field(2, stamp))
-        def presented(frame, stamp, clock_field=b''):
-            layer = b'SurfaceView[org.jiangc.bc.runtime/.GameActivity](BLAST)'
+        def presented(frame, stamp, clock_field=b'', package=tv.PACKAGE):
+            layer = f'SurfaceView[{package}/.GameActivity](BLAST)'.encode()
             event = field(1, frame)+field(2, 8)+field(3, layer)+field(4, 2)
             return field(1, field(8, stamp)+field(57, field(1, event))+clock_field)
         # Default packet clock is BOOTTIME. The second buffer uses explicit MONOTONIC.
         trace = field(1, field(6, clock(6, 250)+clock(3, 150)))
         trace += presented(1, 270) + presented(2, 210, field(58, 3))
         trace += presented(3, 280) * 2
-        stamps, clocks = surface_receipts(trace, 'org.jiangc.bc.runtime')
+        trace += presented(4, 290, package=tv.PACKAGE + '.runtime')
+        stamps, clocks = surface_receipts(trace, tv.PACKAGE)
         self.assertEqual(stamps, [172, 212])
         self.assertEqual(monotonic_ns(310, clocks), 210)
 

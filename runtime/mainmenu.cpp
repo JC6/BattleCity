@@ -30,11 +30,11 @@ extern "C" void *SDL_GetAndroidActivity();
 #ifdef __ANDROID__
 static std::atomic<int> active_players{0};
 static std::atomic<bool> host_hold{false};
-extern "C" JNIEXPORT jint JNICALL Java_org_jiangc_bc_runtime_GameActivity_activePlayers(JNIEnv *, jclass)
+extern "C" JNIEXPORT jint JNICALL Java_org_jiangc_bc_GameActivity_activePlayers(JNIEnv *, jclass)
 {
     return active_players.load();
 }
-extern "C" JNIEXPORT void JNICALL Java_org_jiangc_bc_runtime_GameActivity_setHostHold(JNIEnv *, jclass, jboolean value)
+extern "C" JNIEXPORT void JNICALL Java_org_jiangc_bc_GameActivity_setHostHold(JNIEnv *, jclass, jboolean value)
 {
     host_hold.store(value);
 }

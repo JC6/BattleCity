@@ -13,4 +13,4 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = 'BattleCityRuntime'
+rootProject.name = 'BattleCity'

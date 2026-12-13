@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 import television as tv
-from tv_presentation import monotonic_ns, surface_receipts
+from tv_presentation import is_game_surface, monotonic_ns, surface_receipts
 
 
 SCENES = ('opening', 'battle', 'explosions')
@@ -129,7 +129,7 @@ def game_buffer():
     dump = tv.adb('shell', 'dumpsys', 'SurfaceFlinger').decode(errors='replace')
     for layer in dump.split('* Layer ')[1:]:
         name = layer.splitlines()[0]
-        if tv.PACKAGE in name and 'SurfaceView' in name and '(BLAST)' in name:
+        if '(BLAST)' in name and is_game_surface(name, tv.PACKAGE):
             bounds = re.search(r'geomBufferSize=\[0 0 (\d+) (\d+)\]', layer)
             if bounds:
                 return tuple(map(int, bounds.groups()))

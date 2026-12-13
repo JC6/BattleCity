@@ -1,4 +1,4 @@
-package org.jiangc.bc.runtime;
+package org.jiangc.bc;
 
 import android.graphics.Rect;
 import android.os.Bundle;

@@ -27,7 +27,7 @@ Web requires an activated Emscripten 6.0.2 SDK and a native C++ build environmen
 
 The browser scales the 320×240 game canvas to the viewport. The system menu renders at the physical pixel size of its visible 16:9 area and follows window resizing while open. On a Windows machine with Edge and the project’s Playwright dependency installed, run `node tests/nes/browser-clock.cjs http://127.0.0.1:8765/ msedge` against the served game. Keep the test window in the foreground to measure frame delivery and audio continuity.
 
-Android TV requires JDK 17, Gradle 9.9.3, Android Gradle Plugin 9.5.3, SDK Platform 34, Build Tools 36.0.0, NDK r28c and SDL 3.4.12. Set `ANDROID_NDK_HOME` to the NDK and `SDL_INSTALL_ROOT` to a directory with the official AAR's headers, ARMv7 shared library and a matching `sdl3.pc`. The [build workflow](../.github/workflows/mame-runtime.yml) shows how to extract them. Gradle writes the APK to `runtime/android/build/outputs/apk/debug/BattleCityRuntime-debug.apk`.
+Android TV requires JDK 17, Gradle 9.9.3, Android Gradle Plugin 9.5.3, SDK Platform 34, Build Tools 36.0.0, NDK r28c and SDL 3.4.12. Set `ANDROID_NDK_HOME` to the NDK and `SDL_INSTALL_ROOT` to a directory with the official AAR's headers, ARMv7 shared library and a matching `sdl3.pc`. The [build workflow](../.github/workflows/mame-runtime.yml) shows how to extract them. Gradle writes the APK to `runtime/android/build/outputs/apk/debug/BattleCity-debug.apk`.
 
 ## Acceptance
 
@@ -80,8 +80,8 @@ To trace a physical TV, enable the input log before launching the game. Press +,
 
 ```sh
 adb shell setprop log.tag.BattleCityPad DEBUG
-adb shell am force-stop org.jiangc.bc.runtime
-adb shell am start -n org.jiangc.bc.runtime/.GameActivity
+adb shell am force-stop org.jiangc.bc
+adb shell am start -n org.jiangc.bc/.GameActivity
 adb logcat -d -s ControllerInput:D BattleCityPad:D MAME:V
 adb shell setprop log.tag.BattleCityPad WARN
 ```

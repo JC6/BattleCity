@@ -11,7 +11,7 @@ import time
 import wave
 from zipfile import ZipFile
 
-PACKAGE = 'org.jiangc.bc.runtime'
+PACKAGE = 'org.jiangc.bc'
 ADB = os.environ.get('ADB', 'adb')
 SOUTH, EAST, WEST, MENU, REWIND, SELECT, START = 304, 305, 307, 310, 311, 314, 315
 TIMEOUT = int(os.environ.get('BATTLECITY_DEVICE_TIMEOUT', '90'))
