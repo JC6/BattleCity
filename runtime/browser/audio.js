@@ -2,6 +2,7 @@
 // block on the audio clock so a late display callback cannot interrupt playback.
 const playingAudio = new Set();
 let nextAudioTime = 0;
+let averageLead = 0.08;
 Module.clearGameAudio = function () {
     for (const source of playingAudio) {
         source.onended = null;
@@ -22,9 +23,10 @@ window.jsmame_stream_sink_update = function (address, frames) {
     if (nextAudioTime - now > 0.16) return;
     // At an exact block boundary the next sample is due now. Refill the
     // lookahead only after a real interruption, or on first playback.
-    if (!nextAudioTime || now - nextAudioTime > frames / context.sampleRate)
-        nextAudioTime = now + 0.08;
-    else
+    if (!nextAudioTime || now - nextAudioTime > frames / context.sampleRate) {
+        averageLead = 0.08;
+        nextAudioTime = now + averageLead;
+    } else
         nextAudioTime = Math.max(now, nextAudioTime);
     const buffer = context.createBuffer(2, frames, context.sampleRate);
     const left = buffer.getChannelData(0);
@@ -42,6 +44,12 @@ window.jsmame_stream_sink_update = function (address, frames) {
         playingAudio.delete(source);
         source.disconnect();
     };
+    // The device clock and the display clock can drift apart. Ignore short
+    // bursts and keep normal playback at 1x. Correct sustained drift by at most 1%.
+    averageLead += (nextAudioTime - now - averageLead) / 32;
+    const excess = averageLead - Math.max(0.05, Math.min(0.11, averageLead));
+    const rate = 1 + Math.max(-0.01, Math.min(0.01, excess / 2));
+    if (rate !== 1) source.playbackRate.value = rate;
     source.start(nextAudioTime);
-    nextAudioTime += buffer.duration;
+    nextAudioTime += buffer.duration / source.playbackRate.value;
 };

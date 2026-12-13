@@ -185,7 +185,7 @@ public final class ControllerManager implements InputManager.InputDeviceListener
             boolean wasHeld = button != null && before != null && before.ready() && before.held().contains(button);
             String source=event.getScanCode()>0?"scan:"+event.getScanCode():"code:"+event.getKeyCode();
             hub.key(d.id, source, button, down, event.getRepeatCount() != 0);
-            if(d.takePressed().contains(Button.START)&&joinKey(device,event))hub.join(d.id);
+            if(d.takePressed().contains(Button.START)&&!hub.registering()&&joinKey(device,event))hub.join(d.id);
             InputHub.Controller controller=hub.controller(d.id);
             if(controller!=null&&controller.ready())pressed=controller.takePressed();
             effective = button != null && (wasHeld || (controller != null && controller.ready()

@@ -326,6 +326,31 @@ local function enemy_decisions()
     at_tick(function()
         assert(get("shots",11)==0 and get("tanks",27)==80,"frozen enemy moved or fired")
     end)
+    -- Both players turn and tap fire on the same eligible movement tick.
+    -- Conflicting directions have the cartridge's fixed up/right priority.
+    local origin
+    at_tick(function()
+        fixture(2,160,80,0,6);word("freeze",250)
+        origin=get("clock_origin")
+        put("clock_origin",get("video_clock"))
+        for i=0,1 do
+            put("tanks",3,13*i+2);put("tanks",0,13*i+8);put("tanks",0,13*i+9)
+            put("press",128,i)
+        end
+        put("pads",12);put("pads",3,1)
+    end)
+    at_tick(function()
+        assert(get("tanks",2)==0 and get("tanks",15)==1,"opposite directions crossed ports")
+        assert(get("tanks",1)==79 and get("tanks",13)==129,"movement skipped while firing")
+        assert(get("shots",3)==1 and get("shots",7)==1,"simultaneous tap dropped")
+        put("pads",2);put("pads",4,1)
+    end)
+    at_tick(function()
+        assert(get("tanks",2)==3 and get("tanks",15)==2,"immediate turn dropped")
+        assert(get("shots",35)==0 and get("shots",39)==0,"single tap fired twice")
+        put("clock_origin",origin)
+    end)
+    at_tick(function() end)
     -- The carrier hit and reroll cases use independent reference rows in combat.lua.
     -- Block the centre entry with both a live player and a custom brick.
     -- Slot 6 stays occupied while slot 7 explodes, frees up, then respawns.

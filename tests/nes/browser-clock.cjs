@@ -80,21 +80,26 @@ async function measure() {
             });
             Module.arguments.push('-autoboot_delay','0','-autoboot_script','/clock.lua');
             Module.preRun = [() => FS.writeFile('/clock.lua', observer)];
-            let sink, pcm = 0;
+            let sink, pcm = 0, dropped = 0;
             Object.defineProperty(window, 'jsmame_stream_sink_update', {
                 set(fn) { sink = fn; },
-                get() { return (address, frames) => { pcm += frames; return sink(address, frames); }; }
+                get() { return (address, frames) => {
+                    pcm += frames;
+                    const before = playingAudio.size;
+                    sink(address, frames);
+                    if (frames && playingAudio.size === before) dropped += frames;
+                }; }
             });
             Module.print = line => {
                 if (!String(line).startsWith('CLOCK ')) { if (/error/i.test(line)) console.error(line); return; }
                 const [,emu,frame] = line.split(' ');
                 const context = Module.gameAudioContext;
                 window.clockSample = {wall: performance.now()/1000, emu: Number(emu), frame: Number(frame),
-                    pcm, rate: context.sampleRate, context: context.state,
+                    pcm, dropped, rate: context.sampleRate, context: context.state,
                     underruns: context.playbackStats?.underrunEvents ?? null};
             };
         }, {observer, cadence});
-        await page.click('#start');
+        await page.keyboard.press('Enter');
         await page.waitForFunction(() => window.clockSample?.emu >= 9, null, {timeout:90000});
         let start = await page.evaluate(() => clockSample);
         let passed = true;
@@ -117,6 +122,7 @@ async function measure() {
                 };
             }, [start.wall,end.wall]);
             const row = {engine, cadence, run, wall, emu, frames:end.frame-start.frame, pcm,
+                unscheduledFrames:end.dropped-start.dropped,
                 outputUnderruns:end.underruns === null ? null : end.underruns-start.underruns,
                 sampleRate:end.rate, speed:emu/wall, audioSpeed:pcm/wall, ...callbackStats};
             console.log(JSON.stringify(row));

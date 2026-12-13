@@ -7,7 +7,7 @@
 +	bool const loaded = m_save.rewind()->step();
 +#ifdef __EMSCRIPTEN__
 +	if (loaded)
-+		EM_ASM({ Module.stateRewound(); });
++		EM_ASM({ Module.clearGameAudio(); });
 +#endif
 +	return loaded;
  }

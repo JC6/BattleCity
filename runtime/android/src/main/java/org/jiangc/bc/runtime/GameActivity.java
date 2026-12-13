@@ -15,19 +15,12 @@ import java.nio.file.StandardCopyOption;
 
 public final class GameActivity extends SDLActivity implements TvGamepads.Session {
     private TvGamepads gamepads;
-    private android.widget.TextView pauseHint;
     private boolean resumed;
     private static native int activePlayers();
     private static native void setHostHold(boolean paused);
     @Override public int participants() { return activePlayers(); }
     @Override public boolean foreground() { return resumed && hasWindowFocus(); }
     @Override public void hold(boolean paused) { setHostHold(paused); }
-    @Override public void hint(String text) {
-        if (pauseHint.getText().toString().equals(text)) return;
-        pauseHint.setText(text);
-        pauseHint.setVisibility(text.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
-    }
-
     @Override
     protected void onPause() {
         resumed = false;
@@ -73,17 +66,6 @@ public final class GameActivity extends SDLActivity implements TvGamepads.Sessio
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         if (mLayout == null || mSurface == null) return;
-        pauseHint = new android.widget.TextView(this);
-        pauseHint.setTextColor(android.graphics.Color.WHITE);
-        pauseHint.setBackgroundColor(0xee17171a);
-        pauseHint.setTextSize(18);
-        int pad = Math.round(12 * getResources().getDisplayMetrics().density);
-        pauseHint.setPadding(pad, pad / 2, pad, pad / 2);
-        pauseHint.setVisibility(android.view.View.GONE);
-        RelativeLayout.LayoutParams notice = new RelativeLayout.LayoutParams(-2, -2);
-        notice.addRule(RelativeLayout.CENTER_HORIZONTAL);
-        notice.topMargin = pad * 2;
-        mLayout.addView(pauseHint, notice);
         gamepads = new TvGamepads(this, this);
         applyWallpaper(wallpaperMode(-1));
         mLayout.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) ->
@@ -131,15 +113,10 @@ public final class GameActivity extends SDLActivity implements TvGamepads.Sessio
         }
     }
 
-    public void pairGamepads() {
-        runOnUiThread(() -> {
-            try {
-                startActivity(new android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));
-            } catch (android.content.ActivityNotFoundException unavailable) {
-                android.widget.Toast.makeText(this, "Open Bluetooth settings on your TV to pair a gamepad.",
-                        android.widget.Toast.LENGTH_LONG).show();
-            }
-        });
+    // The menu reads a snapshot. Only the UI thread changes player ownership.
+    public int controllerSettings(int visible) {
+        if (visible >= 0) runOnUiThread(() -> gamepads.showRegistration(visible != 0));
+        return gamepads.connectedPlayers();
     }
 
     public void showSystemMenu(boolean visible) {
@@ -152,14 +129,6 @@ public final class GameActivity extends SDLActivity implements TvGamepads.Sessio
 
     private void resizeSurface(int width, int height) {
         if (width <= 0 || height <= 0) return;
-        if (pauseHint != null) {
-            RelativeLayout.LayoutParams notice = (RelativeLayout.LayoutParams) pauseHint.getLayoutParams();
-            int margin = Math.round(height * .05f);
-            if (notice.topMargin != margin) {
-                notice.topMargin = margin;
-                pauseHint.setLayoutParams(notice);
-            }
-        }
         int mode = screenMode(-1);
         float aspect = mode == 2 ? 256f / 224 : 4f / 3;
         int screenWidth = mode == 3 ? width :

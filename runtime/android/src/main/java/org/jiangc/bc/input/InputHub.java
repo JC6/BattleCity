@@ -54,12 +54,25 @@ public final class InputHub {
         private Device first,second;
         private String firstDescriptor="",secondDescriptor="";
         private boolean ready;
+        private boolean suppressShoulders;
         private final Buttons buttons=new Buttons();
         private Controller(Device device){
             paired=device.profile.isJoycon();
             if(!paired){first=device;firstDescriptor=device.descriptor;ready=true;}
         }
         public boolean ready(){return ready;}
+        // A chord belongs to one logical pad, including both halves of a Joy-Con pair.
+        private boolean shoulderChord() {
+            return buttons.held.contains(Button.L1) && buttons.held.contains(Button.R1);
+        }
+        public EnumSet<Button> portButtons() {
+            EnumSet<Button> result=held();
+            if (registering || suppressShoulders) {
+                result.remove(Button.L1);
+                result.remove(Button.R1);
+            }
+            return result;
+        }
         public boolean readyForResume(){
             if(!ready)return false;
             for(Device d : new Device[]{first,second}) {
@@ -86,17 +99,42 @@ public final class InputHub {
         }
         private void clear(){
             if(first!=null)first.clear();if(second!=null)second.clear();buttons.clear();
+            suppressShoulders=false;
         }
         private void recompute(){
             EnumSet<Button> next=EnumSet.noneOf(Button.class);
             if(ready){next.addAll(first.buttons.held);if(second!=null)next.addAll(second.buttons.held);}
             buttons.set(next);
+            if (!next.contains(Button.L1) && !next.contains(Button.R1)) suppressShoulders=false;
+            else if (registering) suppressShoulders=true;
         }
     }
     private final Map<Integer,Device> devices=new LinkedHashMap<>();
     private final List<Controller> controllers=new ArrayList<>();
     private final Controller[] slots=new Controller[2];
     private Controller joycons;
+    private boolean registering;
+
+    public void setRegistering(boolean visible) {
+        if (registering == visible) return;
+        registering = visible;
+        if (visible) clear();
+    }
+
+    public boolean registering() { return registering; }
+
+    /** Idle reports never claim a port. Only L+R can join on the registration page. */
+    public int joinActiveControllers() {
+        int mask = 0;
+        for (Controller pad : controllers) {
+            if (!pad.ready) continue;
+            int player = assigned(pad);
+            if (player < 0 && (registering ? pad.shoulderChord() : !pad.portButtons().isEmpty()))
+                player = join(pad.first.id);
+            if (player >= 0) mask |= 1 << player;
+        }
+        return mask;
+    }
 
     public Device connect(int id,String descriptor){return connect(id,descriptor,ControllerProfile.STANDARD);}
     public Device connect(int id,String descriptor,ControllerProfile profile){

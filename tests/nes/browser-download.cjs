@@ -57,27 +57,32 @@ async function verify(site) {
         assert.equal(await page.evaluate(() => Boolean(Module.gameAudioContext)), false);
         assert.equal(scripts, 0);
         await page.keyboard.press('Enter');
-        const loading = page.locator('#loading');
-        await loading.waitFor({state:'visible'});
-        const first = await loading.textContent();
-        assert.match(first, /[\d.]+ \/ [\d.]+ MB/);
-        await page.waitForFunction(text => document.querySelector('#loading').textContent !== text, first);
-        await page.getByRole('button', {name:'Press Enter to retry'}).waitFor({timeout: 50000});
+        await page.keyboard.press('Enter');
+        assert.equal(await page.locator('#start,#loading,#notice,#hold,button,output').count(), 0);
+        assert.equal(await page.locator('#title').isVisible(), true);
+        await page.waitForFunction(() => startup === 'idle', null, {timeout: 50000});
+        assert.equal(await page.locator('#title').isVisible(), true);
         assert.equal(scripts, 0);
         const [stalled, interrupted] = hits.keys();
         const expected = new Map(parts.map(name => [name, name === stalled || name === interrupted ? 2 : 1]));
         assert.deepEqual(hits, expected);
         assert.equal(peak, 3);
         await page.keyboard.press('Enter');
+        await page.keyboard.press('Enter');
         await page.locator('#title').waitFor({state:'hidden', timeout:90000});
-        assert.equal(await loading.isHidden(), true);
+        assert.equal(await page.evaluate(() => startup), 'running');
         assert.equal(scripts, 1);
         expected.set(stalled, 3);
         assert.deepEqual(hits, expected);
         await page.keyboard.down('Escape');
         try { await page.locator('#display[data-menu="1"]').waitFor(); }
         finally { await page.keyboard.up('Escape'); }
-        console.log('Web download passed streaming progress, idle timeout, automatic and manual retries and playable startup');
+        // A failed engine has consumed the compressed parts. Start the next attempt in a fresh document.
+        await page.evaluate(() => Module.onAbort('injected abort'));
+        await Promise.all([page.waitForEvent('load'), page.keyboard.press('Enter')]);
+        assert.equal(await page.evaluate(() => startup), 'idle');
+        assert.equal(await page.locator('#title').isVisible(), true);
+        console.log('Web download passed streaming, idle timeout, retries, single startup and abort recovery');
     } finally {
         await browser.close();
         server.closeAllConnections();

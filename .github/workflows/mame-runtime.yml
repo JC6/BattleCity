@@ -193,6 +193,7 @@ jobs:
         run: |
           exec > >(tee "$RUNNER_TEMP/battlecity-test.log") 2>&1
           npm ci --prefix web
+          node tests/nes/audio-clock.cjs
           (cd web && npx playwright install --with-deps chromium webkit)
           python3 -m zipfile -e deliverable/BattleCity-Web.zip "$RUNNER_TEMP/web-site"
           python3 -m http.server 8765 --bind 127.0.0.1 --directory "$RUNNER_TEMP/web-site" &

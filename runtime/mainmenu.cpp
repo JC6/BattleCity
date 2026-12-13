@@ -235,35 +235,43 @@ void button(mame_ui_manager &ui,render_target &t,std::string_view text,float x,f
     if (focused) brackets(c,x,y,w,.061f);
 }
 
-enum class footer_actions { navigate, lock, unlock, cancel, unlock_only };
-void footer(mame_ui_manager &ui,render_target &t,footer_actions actions=footer_actions::navigate, bool settings_help=false)
+void pad_key(mame_ui_manager &ui,render_target &t,std::string_view key,float x,float y,float h)
 {
     auto &c=*t.ui_container();
-    if (settings_help) {
-        using clock=std::chrono::steady_clock;
-        static auto const origin=clock::now();
-        float const phase=std::fmod(std::chrono::duration<double>(clock::now()-origin).count()*.20,1.10);
-        for (float x=-phase;x<1.f;x+=1.10f)
-            ui.draw_text_full(t,"This screen is to configure the game settings.",x,.855f,.95f,
-                text_layout::text_justify::LEFT,text_layout::word_wrapping::TRUNCATE,
-                mame_ui_manager::NORMAL,rgb_t::white(),rgb_t::transparent(),nullptr,nullptr,.047f);
-    }
+    bool const shoulder=key=="L" || key=="R";
+    float const w=h*(shoulder ? .94f : .5625f);
+    rounded(c,x-w/2,y,w,h,w*(shoulder ? .19f : .5f),h*(shoulder ? .28f : .5f),rgb_t::white());
+    label(ui,t,key,x-w/2,y+.045f*h,w,.82f*h,rgb_t::black());
+}
+
+void dpad(render_container &c,float x,float y,float h,rgb_t color)
+{
+    float const w=h*.5625f;
+    box(c,x-w/2,y-h/6,w,h/3,color);
+    box(c,x-w/6,y-h/2,w/3,h,color);
+}
+
+enum class footer_actions { navigate, lock, unlock, cancel, unlock_only, registration };
+void footer(mame_ui_manager &ui,render_target &t,footer_actions actions=footer_actions::navigate)
+{
+    auto &c=*t.ui_container();
     bool const toggle=actions==footer_actions::lock || actions==footer_actions::unlock || actions==footer_actions::unlock_only;
-    const float width=toggle ? .61f : .51f;
+    bool const move=actions!=footer_actions::registration;
+    bool const confirm=actions!=footer_actions::cancel && actions!=footer_actions::unlock_only;
+    float const width=.169f+(move ? .108f : 0)+(confirm ? .133f : 0)+(toggle ? .12f : 0);
     chamfer(c,-.037f,.933f,width+.037f,.100f,.034f,rgb_t(200,0,17));
     chamfer(c,-.044f,.940f,width+.035f,.095f,.029f,rgb_t::black());
-#ifdef __ANDROID__
-    std::string text="D-pad  Move    ";
-    if (actions!=footer_actions::cancel && actions!=footer_actions::unlock_only) text+="A  Confirm    ";
-    text+="B  Cancel";
-    if (toggle) text+=actions==footer_actions::lock ? "    X  Lock" : "    X  Unlock";
-#else
-    std::string text="Arrows  Move    ";
-    if (actions!=footer_actions::cancel && actions!=footer_actions::unlock_only) text+="Enter  Confirm    ";
-    text+="Backspace  Cancel";
-    if (toggle) text+=actions==footer_actions::lock ? "    Del  Lock" : "    Del  Unlock";
-#endif
-    label(ui,t,text,.006f,.945f,width-.035f,.031f);
+    float x=.028f;
+    auto action=[&](std::string_view key,std::string_view text,float span) {
+        if (key.empty()) dpad(c,x,.966f,.036f,rgb_t::white());
+        else pad_key(ui,t,key,x,.947f,.038f);
+        label(ui,t,text,x+.014f,.948f,span-.046f,.032f);
+        x+=span;
+    };
+    if (move) action({},"Move",.108f);
+    if (confirm) action("A","Confirm",.133f);
+    action("B","Cancel",.126f);
+    if (toggle) action("X",actions==footer_actions::lock ? "Lock" : "Unlock",.12f);
 }
 
 } // anonymous namespace
@@ -332,16 +340,12 @@ public:
             failed=bool(file.open(path));
         }
         if (failed) {
-#ifdef __EMSCRIPTEN__
-            EM_ASM({ report("Could not change slot protection. Check site storage and retry.", true); });
-#else
-            m_machine.popmessage("Could not change slot protection.");
-#endif
+            osd_printf_error("Could not change slot protection.\n");
             return;
         }
         card.locked=!card.locked;
 #ifdef __EMSCRIPTEN__
-        EM_ASM({ Module.persistGameState("Slot lock saved."); });
+        EM_ASM({ Module.persistGameState(); });
 #endif
     }
     void draw(mame_ui_manager &ui, render_target &target, int selected) const
@@ -692,7 +696,7 @@ private:
             }
         }
         button(ui(),target(),"Return to Settings",.369f,.770f,.262f,selected_index()==(wallpaper ? 4 : 6));
-        footer(ui(),target(),footer_actions::navigate,true);
+        footer(ui(),target());
     }
 };
 
@@ -743,60 +747,61 @@ private:
     }
 };
 
-class information_menu : public choice_menu
+class controller_menu : public choice_menu
 {
 public:
-    information_menu(mame_ui_manager &ui, render_target &target)
+    controller_menu(mame_ui_manager &ui,render_target &target)
         : choice_menu(ui,target,"Controller Settings")
     { set_needs_prev_menu_item(false); }
 private:
-    void populate() override
-    {
 #ifdef __ANDROID__
-        item_append("Pair Gamepads",0,reinterpret_cast<void *>(2));
-#endif
-        item_append("Return to Settings",0,reinterpret_cast<void *>(1));
-    }
-    void choose(uintptr_t value) override
+    static int controllers(int visible)
     {
-#ifdef __ANDROID__
-        if (value==2) {
-            auto *env=static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
-            auto activity=static_cast<jobject>(SDL_GetAndroidActivity());
-            if (!activity) return;
-            auto type=env->GetObjectClass(activity);
-            auto method=env->GetMethodID(type,"pairGamepads","()V");
-            env->CallVoidMethod(activity,method);
-            env->DeleteLocalRef(type);
-            env->DeleteLocalRef(activity);
-            return;
-        }
-#endif
-        stack_pop();
+        auto *env=static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
+        auto activity=static_cast<jobject>(SDL_GetAndroidActivity());
+        if (!activity) return 0;
+        auto type=env->GetObjectClass(activity);
+        auto method=env->GetMethodID(type,"controllerSettings","(I)I");
+        int const players=env->CallIntMethod(activity,method,jint(visible));
+        env->DeleteLocalRef(type);
+        env->DeleteLocalRef(activity);
+        return players;
     }
+    void menu_activated() override { controllers(1); }
+    void menu_deactivated() override { controllers(0); }
+#endif
+    void populate() override { item_append("OK",0,reinterpret_cast<void *>(1)); }
+    void choose(uintptr_t) override { stack_pop(); }
     void draw(uint32_t) override
     {
         header(ui(),target(),"Controller Settings");
-        footer(ui(),target(),footer_actions::navigate,true);
+        auto &c=container();
 #ifdef __ANDROID__
-        char const *const keys[]={"Player 1 and Player 2 use separate gamepads",
-            "D-pad  Move       A / B  Fire","Select  Choose mode       Start  Start / Pause",
-            "Left shoulder  Menu       Right shoulder  Rewind"};
+        int const players=controllers(-1);
+        pad_key(ui(),target(),"L",.445f,.223f,.060f);
+        label(ui(),target(),"+",.48f,.224f,.04f,.047f);
+        pad_key(ui(),target(),"R",.555f,.223f,.060f);
 #else
-        char const *const keys[]={"Player 1    W A S D  Move       J / K  Fire",
-            "Player 2    Arrow keys  Move       N / M  Fire",
-            "Right Shift  Choose mode       Enter  Start / Pause","Esc  Menu       R  Rewind"};
+        // The keyboard exposes two fixed ports, with no hardware pairing step.
+        constexpr int players=3;
 #endif
-        for (int i=0;i<4;++i) label(ui(),target(),keys[i],.12f,.30f+i*.085f,.76f,.035f);
-        auto const selected=reinterpret_cast<uintptr_t>(get_selection_ref());
-#ifdef __ANDROID__
-        {
-            panel(container(),.33f,.65f,.34f,.061f,selected==2);
-            label(ui(),target(),"Pair Gamepads",.33f,.658f,.34f,.035f);
+        for (int i=0;i<2;++i) {
+            float const x=.355f+.290f*i;
+            bool const active=players & (1<<i);
+            rgb_t const ink=active ? cyan : rgb_t(71,78,91);
+            panel(c,x-.116f,.345f,.232f,.261f);
+            label(ui(),target(),i ? "2P" : "1P",x-.05f,.366f,.10f,.048f,ink);
+            if (active) {
+                rounded(c,x-.058f,.456f,.116f,.089f,.019f,.034f,ink);
+                dpad(c,x-.030f,.500f,.046f,rgb_t::black());
+                for (int b=0;b<2;++b)
+                    rounded(c,x+.015f+.017f*b,.501f-.018f*b,.012f,.021f,.006f,.0105f,rgb_t::black());
+            } else {
+                box(c,x-.014f,.497f,.028f,.006f,ink);
+            }
         }
-#endif
-        panel(container(),.32f,.755f,.36f,.065f,selected==1);
-        label(ui(),target(),"Return to Settings",.32f,.764f,.36f,.035f);
+        button(ui(),target(),"OK",.40f,.704f,.20f,true);
+        footer(ui(),target(),footer_actions::registration);
     }
 };
 
@@ -823,7 +828,7 @@ private:
     {
         if (value==5) stack_pop();
         else if (value<=2) stack_push<display_menu>(ui(),target(),value==2);
-        else if (value==3) stack_push<information_menu>(ui(),target());
+        else if (value==3) stack_push<controller_menu>(ui(),target());
         else stack_push<credits_menu>(ui(),target());
     }
     void draw(uint32_t) override
@@ -856,7 +861,7 @@ private:
             label(ui(),target(),items[i],x,.499f,.18f,.032f);
         }
         button(ui(),target(),"Return to Menu",.367f,.691f,.266f,selected_index()==4);
-        footer(ui(),target(),footer_actions::navigate,true);
+        footer(ui(),target());
     }
 };
 } // anonymous namespace

@@ -7,43 +7,30 @@ Module.preRun.push(function () {
     FS.mount(IDBFS, {}, '/local');
     FS.syncfs(true, function (error) {
         storageReady = !error;
-        if (error) report('Browser storage is unavailable. Allow site storage to keep saves.', true);
+        if (error) console.error('Cannot open game storage', error);
         removeRunDependency('load-states');
     });
 });
 
 // Serialize writes so a second save made during a flush reaches IndexedDB too.
 let savingState = false;
-let pendingMessage = null;
-Module.persistGameState = function persistGameState(message = 'Game saved.') {
+let pendingSave = false;
+Module.persistGameState = function persistGameState() {
     if (!storageReady) {
-        report('Browser storage is unavailable. The save is only available in this tab.', true);
+        console.error('Game storage is unavailable');
         return;
     }
     if (savingState) {
-        pendingMessage = message;
+        pendingSave = true;
         return;
     }
     savingState = true;
     FS.syncfs(false, function (error) {
         savingState = false;
-        if (error) report('Could not persist the save. Check available site storage and save again.', true);
-        if (pendingMessage !== null) {
-            const next = pendingMessage;
-            pendingMessage = null;
-            persistGameState(next);
-        } else if (!error) {
-            report(message);
+        if (error) console.error('Cannot persist game state', error);
+        if (pendingSave) {
+            pendingSave = false;
+            persistGameState();
         }
     });
-};
-
-Module.stateLoaded = function () {
-    Module.clearGameAudio();
-    report('Game loaded.');
-};
-
-Module.stateRewound = function () {
-    Module.clearGameAudio();
-    report('Game rewound.');
 };

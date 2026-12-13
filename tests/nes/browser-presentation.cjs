@@ -24,7 +24,7 @@ function observePresentation() {
         if (this.context === Module.gameAudioContext && this.buffer) {
             blocks.push([performance.now() / 1000, Math.abs(when - (audioEnd ?? when)),
                 when - this.context.currentTime, this.buffer.duration]);
-            audioEnd = when + this.buffer.duration;
+            audioEnd = when + this.buffer.duration / this.playbackRate.value;
         }
         return result;
     };

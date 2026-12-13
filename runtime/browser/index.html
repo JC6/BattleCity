@@ -3,12 +3,6 @@
 <link rel="icon" href="game_icon.png" type="image/png"><title>Battle City</title><style>
 html,body{height:100%;margin:0;background:#000;color:white}main{height:100%;display:grid;place-items:center;background:#171613 url("battle_surround.jpg") center/100% 100% no-repeat}
 main[data-wallpaper="1"]{background-image:url("battle_stars.jpg")}main[data-wallpaper="2"]{background-image:url("battle_symbols.jpg")}main[data-wallpaper="3"]{background:#000}
-body{font:clamp(14px,2.2vh,22px) system-ui,sans-serif}
-#notice,#hold{position:fixed;top:max(5vh,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:2;max-width:88vw;background:#141519;color:#fff;padding:.45em .9em;text-align:center}
-#notice:not([hidden]){display:flex;align-items:center;gap:.8em}
-#display[data-menu="1"]~#notice{box-sizing:border-box;top:auto;bottom:max(1.5vh,env(safe-area-inset-bottom));right:max(2vw,env(safe-area-inset-right));left:auto;transform:none;max-width:35vw}
-@media(max-aspect-ratio:4/3){#display[data-menu="1"]~#notice{max-width:88vw}}
-#hold{top:13vh}
 #display{width:min(100vw,110.667vh);aspect-ratio:4/3;overflow:hidden;position:relative;background:#000}
 #display[data-mode="1"]{width:min(100vw,133.3333vh)}
 #display[data-mode="2"]{aspect-ratio:256/224;width:min(100vw,94.85714vh)}
@@ -17,44 +11,25 @@ body{font:clamp(14px,2.2vh,22px) system-ui,sans-serif}
 #display[data-menu="1"] canvas{transform:none}
 canvas{position:absolute;inset:0;width:100%;height:100%;transform:scaleY(1.07142857);outline:0;image-rendering:pixelated}
 #title{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
-button{font:inherit;background:#141519;color:white;border:1px solid #aaa;padding:.35em .8em}
-button:focus-visible{outline:2px solid #ffd04c;outline-offset:2px}
-#start,#loading{position:fixed;z-index:1;bottom:2vh;left:50%;transform:translateX(-50%);white-space:nowrap}
-#loading{background:#141519;padding:.35em .8em}
-</style><main><div id="display"><canvas width="320" height="240" hidden id="canvas" tabindex="0"></canvas><img id="title" alt="Battle City" src="title.png"></div><button id="start">Press Enter to start</button><span id="loading" role="status" hidden>Loading game…</span><div id="notice" hidden><output id="status"></output><button id="dismiss" hidden>Dismiss</button></div><div id="hold" role="status" hidden>Paused · Press Enter to resume</div></main>
+</style><main><div id="display"><canvas width="320" height="240" hidden id="canvas" tabindex="0"></canvas><img id="title" alt="Battle City" src="title.png"></div></main>
 <script type="application/json" id="core-manifest">@CORE_MANIFEST@</script>
 <script>
 if (/^zh(?:-|$)/i.test(navigator.language)) document.title = "坦克大战";
 const screenElement = document.querySelector("canvas");
 // SDL replaces the whole frame. Let the browser use an opaque, low-latency surface.
 screenElement.getContext("2d", {alpha: false, desynchronized: true});
-const statusElement = document.querySelector("output");
-const notice = document.getElementById("notice");
-const dismiss = document.getElementById("dismiss");
-let noticeTimer;
-function report(message, error = false) {
-  if (!dismiss.hidden && !error) return;
-  clearTimeout(noticeTimer);
-  notice.hidden = !message;
-  dismiss.hidden = !error;
-  statusElement.textContent = message;
-  if (!error && message) noticeTimer = setTimeout(() => { notice.hidden = true; }, 2800);
-}
-dismiss.onclick = () => {
-  dismiss.hidden = notice.hidden = true;
-  statusElement.textContent = "";
-  (startButton.hidden ? screenElement : startButton).focus();
-};
+let startup = "idle";
 function ready() {
   // MAME calls ready before its first SDL software frame reaches the canvas.
   function showFrame() {
+    if (startup !== "loading") return;
     const pixels = Module.SDL3?.image?.data;
     if (!pixels?.some((value, index) => index % 4 !== 3 && value > 0)) {
       requestAnimationFrame(showFrame);
       return;
     }
     document.getElementById("title").hidden = true;
-    loading.hidden = true;
+    startup = "running";
   }
   requestAnimationFrame(showFrame);
 }
@@ -87,7 +62,12 @@ var Module = {
   canvas: screenElement,
   arguments: ["nes","-uifont","battlecity-regular","-nokeepaspect","-window","-nomaximize","-resolution0","320x240","-nothrottle","-nomouse","-cart","/game.nes","-video","soft","-sound","js","-ctrlrpath","/","-ctrlr","keyboard","-rewind",
               "-state_directory","/local/states/@CARTRIDGE_SHA256@","-cfg_directory","/local/cfg","-skip_gameinfo"],
-  onAbort: () => startupError("The game could not start. Reload the page to retry.")
+  onAbort(error) {
+    console.error("Game engine stopped", error);
+    startup = "failed";
+    Module.clearGameAudio?.();
+    document.getElementById("title").hidden = false;
+  }
 };
 try {
   const picture = Number(localStorage.getItem("battlecity-picture"));
@@ -100,16 +80,11 @@ try {
   if (Number.isInteger(saved) && saved >= 0 && saved <= 3)
     document.getElementById("display").dataset.mode = String(saved);
 } catch {}
-const startButton = document.getElementById("start");
-const loading = document.getElementById("loading");
 const heldKeys = new Map();
 const releasedOnBlur = new Set();
 let swallowEnter = false;
-function startupError(message) {
-  loading.hidden = true;
-  report(message, true);
-}
 function interrupt() {
+  swallowEnter = false;
   Module.clearGameAudio?.();
   if (!Module.activePlayers && !Module.hostHold) return;
   // SDL may miss the physical keyup when it happens in another window.
@@ -120,7 +95,6 @@ function interrupt() {
   }
   if (Module.hostHold) return;
   Module.hostHold = true;
-  document.getElementById("hold").hidden = false;
   Module.gameAudioContext?.suspend().catch(() => {});
 }
 window.addEventListener("blur", interrupt);
@@ -128,23 +102,19 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) inter
 window.addEventListener("keydown", event => {
   const enter = event.code === "Enter";
   const key = {key:event.key, code:event.code, keyCode:event.keyCode, location:event.location};
-  if (event.target === dismiss && (enter || event.code === "Space")) {
-    event.preventDefault(); event.stopImmediatePropagation();
-    if (enter) swallowEnter = true;
-    dismiss.click();
-    return;
-  }
   if (releasedOnBlur.has(event.code)) {
     if (event.repeat) { event.preventDefault(); event.stopImmediatePropagation(); return; }
     releasedOnBlur.delete(event.code);
   }
-  if (enter && !startButton.hidden) {
+  if (startup !== "running") {
+    if (!enter) return;
     event.preventDefault(); event.stopImmediatePropagation();
-    if (!event.repeat) { swallowEnter = true; startButton.click(); }
+    if (!event.repeat && !swallowEnter) {
+      swallowEnter = true;
+      if (startup === "failed") location.reload(); // A partially started Wasm runtime cannot be reused.
+      else if (startup === "idle") startGame().catch(Module.onAbort);
+    }
     return;
-  }
-  if (event.key === "Escape" && !dismiss.hidden) {
-    event.preventDefault(); event.stopImmediatePropagation(); dismiss.click(); return;
   }
   if ((enter && swallowEnter) || Module.hostHold) {
     event.preventDefault(); event.stopImmediatePropagation();
@@ -152,8 +122,7 @@ window.addEventListener("keydown", event => {
       swallowEnter = true;
       Module.hostHold = false;
       Module.clockVisibilityChanged = true;
-      document.getElementById("hold").hidden = true;
-      Module.gameAudioContext?.resume().catch(() => report("Audio could not resume. Reload the page to retry.", true));
+      Module.gameAudioContext?.resume().catch(console.error);
     } else if (!enter) heldKeys.set(event.code, key);
     return;
   }
@@ -169,13 +138,8 @@ window.addEventListener("keyup", event => {
 }, true);
 const core = JSON.parse(document.getElementById("core-manifest").textContent);
 const parts = core.parts.map((hash, index) => ({
-  hash, size: Math.min(core.partSize, core.size - index * core.partSize), received: 0, bytes: null, attempts: 0
+  hash, size: Math.min(core.partSize, core.size - index * core.partSize), bytes: null, attempts: 0
 }));
-function updateProgress() {
-  if (loading.hidden) return;
-  const received = parts.reduce((sum, part) => sum + part.received, 0);
-  loading.textContent = `Loading game… ${(received / 1e6).toFixed(2)} / ${(core.size / 1e6).toFixed(2)} MB`;
-}
 async function fetchPart(part) {
   const controller = new AbortController();
   let timer;
@@ -191,16 +155,16 @@ async function fetchPart(part) {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const reader = response.body.getReader();
     const bytes = new Uint8Array(part.size);
+    let received = 0;
     for (;;) {
       const {done, value} = await reader.read();
       if (done) break;
       if (!value.length) continue;
       resetTimeout();
-      bytes.set(value, part.received);
-      part.received += value.length;
-      updateProgress();
+      bytes.set(value, received);
+      received += value.length;
     }
-    if (part.received !== part.size) throw new Error("Incomplete download");
+    if (received !== part.size) throw new Error("Incomplete download");
     if (window.crypto?.subtle) {
       const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
       if (Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") !== part.hash)
@@ -209,8 +173,6 @@ async function fetchPart(part) {
     part.bytes = bytes;
   } catch (error) {
     controller.abort();
-    part.received = 0;
-    updateProgress();
     throw error;
   } finally {
     clearTimeout(timer);
@@ -235,29 +197,18 @@ function downloadCore() {
   });
   return downloads;
 }
-function offerRetry() {
-  loading.hidden = true;
-  startButton.textContent = "Press Enter to retry";
-  startButton.hidden = false;
-  startButton.focus();
-}
-startButton.focus();
-downloadCore().then(ok => { if (!ok && !startButton.hidden) offerRetry(); });
-startButton.onclick = async function () {
-  if (this.hidden) return;
-  this.hidden = true;
+downloadCore();
+async function startGame() {
+  startup = "loading";
   const Audio = window.AudioContext || window.webkitAudioContext;
   if (Audio && !Module.gameAudioContext) {
     Module.gameAudioContext = new Audio();
     Module.arguments.push("-samplerate", String(Module.gameAudioContext.sampleRate));
-    Module.gameAudioContext.resume().catch(() => report("Audio could not start. Reload the page to retry.", true));
   }
-  loading.hidden = false;
-  updateProgress();
+  Module.gameAudioContext?.resume().catch(console.error);
   screenElement.hidden = false;
   screenElement.focus();
-  if (!await downloadCore()) { offerRetry(); return; }
-  loading.textContent = "Starting game…";
+  if (!await downloadCore()) { startup = "idle"; return; }
   Module.instantiateWasm = async (imports, receive) => {
     try {
       const stream = new Blob(parts.map(part => part.bytes)).stream().pipeThrough(new DecompressionStream("gzip"));
@@ -266,13 +217,16 @@ startButton.onclick = async function () {
       const {instance} = await WebAssembly.instantiateStreaming(response, imports);
       receive(instance);
     } catch (error) {
-      console.error(error);
-      Module.onAbort();
+      Module.onAbort(error);
     }
   };
   const script = document.createElement("script");
   script.src = "battlecity.js";
-  script.onerror = () => startupError("Could not load the game engine. Reload the page to retry.");
+  script.onerror = () => {
+    console.error("Failed to load", script.src);
+    script.remove();
+    startup = "idle";
+  };
   document.head.appendChild(script);
-};
+}
 </script></html>

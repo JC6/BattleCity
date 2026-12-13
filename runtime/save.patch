@@ -47,7 +47,7 @@
 +						EM_ASM({ Module.persistGameState(); });
 +						break;
 +					}
-+					EM_ASM({ Module.stateLoaded(); });
++					EM_ASM({ Module.clearGameAudio(); });
 +#endif
  					const char *const opnamed = (m_saveload_schedule == saveload_schedule::LOAD) ? "Loaded" : "Saved";
  					if (!m_save.supported())

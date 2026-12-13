@@ -19,7 +19,6 @@ public final class TvGamepads implements ControllerManager.Listener {
         int participants();
         boolean foreground();
         void hold(boolean paused);
-        void hint(String text);
     }
     private static final String TAG = "BattleCityPad";
     private static volatile TvGamepads current;
@@ -29,6 +28,7 @@ public final class TvGamepads implements ControllerManager.Listener {
     private final Port[] ports = { new Port(1), new Port(2) };
     private volatile boolean registered;
     private boolean menuVisible;
+    private volatile int connectedPlayers;
     private int heldPlayers, resumePlayer = -1, disconnected = -1;
 
     public TvGamepads(Activity activity, Session session) {
@@ -73,6 +73,13 @@ public final class TvGamepads implements ControllerManager.Listener {
         menuVisible = visible;
     }
 
+    public void showRegistration(boolean visible) {
+        devices.hub.setRegistering(visible);
+        onInputChanged();
+    }
+
+    public int connectedPlayers() { return connectedPlayers; }
+
     public void releaseButtons() {
         devices.clear();
         onInputChanged();
@@ -108,37 +115,18 @@ public final class TvGamepads implements ControllerManager.Listener {
     }
 
     private void updateHold() {
-        for (int i = 0; i < heldPlayers; ++i) {
-            if (devices.hub.playerController(i) == null) {
-                resumePlayer = -1;
-                session.hint("Paused   ·   Reconnect Player " + (i + 1));
-                return;
-            }
-        }
         if (!readyToResume()) resumePlayer = -1;
         if (resumePlayer >= 0 && !devices.hub.playerController(resumePlayer).held().contains(Button.START)) {
             heldPlayers = 0;
             disconnected = resumePlayer = -1;
             releaseButtons();
-            session.hint("");
             session.hold(false);
-            return;
         }
-        int player = disconnected >= 0 ? disconnected : 0;
-        session.hint("Paused   ·   Player " + (player + 1) + "   ·   Release controls, then press "
-                + (ports[player].nintendo ? "+" : "Start"));
     }
 
     @Override
     public void onInputChanged() {
-        // Discovery and idle axis reports cannot claim P1. The first actual input
-        // binds a complete logical controller, just as + joins at the old title.
-        for (InputHub.Device device : devices.hub.devices()) {
-            InputHub.Controller pad = devices.hub.controller(device.id);
-            if (pad != null && pad.ready() && devices.hub.player(device.id) < 0 && !pad.held().isEmpty()) {
-                devices.hub.join(device.id);
-            }
-        }
+        connectedPlayers = devices.hub.joinActiveControllers();
         for (int i = 0; i < ports.length; i++) {
             Port port = ports[i];
             InputHub.Controller pad = devices.hub.playerController(i);
@@ -154,7 +142,7 @@ public final class TvGamepads implements ControllerManager.Listener {
                     port.used = true;
                 }
             }
-            if (heldPlayers == 0 && registered && pad != null) port.send(port.layout(pad.held(), menuVisible));
+            if (heldPlayers == 0 && registered && pad != null) port.send(port.layout(pad.portButtons(), menuVisible));
         }
         if (heldPlayers != 0) updateHold();
     }

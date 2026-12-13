@@ -567,7 +567,31 @@ def run(apk, labels, results, suite):
                 return
             select_width(36)
             one.tap(EAST)
-            reach(staff_card,lambda:one.tap_hat(16,-1),'Staff Credits card')
+            reach((.106+.203*2,.350,.180,.215),lambda:one.tap_hat(16,1),'Controller Settings card')
+            one.tap(SOUTH)
+            confirm=(.40,.704,.20,.061)
+            wait(lambda:focused(confirm),bool,'controller registration')
+            def second_registered():
+                rgb=screen_rgb(adb('exec-out','screencap','-p'),'320:180')
+                return sum(g>95 and b>120 and b-r>70 and g-r>35
+                           for y in range(83,97) for x in range(190,222)
+                           for r,g,b in [rgb[3*(y*320+x):3*(y*320+x)+3]])>100
+            assert not second_registered(), 'idle pad claimed player two'
+            one.event(1,MENU,1)
+            two.event(1,REWIND,1)
+            try:
+                presented(5)
+                assert focused(confirm) and not second_registered(), 'split L+R left registration or joined P2'
+                two.event(1,MENU,1)
+                wait(second_registered,bool,'P2 shoulder chord')
+                capture('controller-settings')
+                one.tap(SOUTH)
+            finally:
+                one.event(1,MENU,0)
+                two.event(1,MENU,0)
+                two.event(1,REWIND,0)
+            wait(lambda:focused((.106+.203*2,.350,.180,.215)),bool,'return from registration')
+            reach(staff_card,lambda:one.tap_hat(16,1),'Staff Credits card')
             one.tap(SOUTH)
             def read_credits():
                 image=adb('exec-out','screencap','-p')

@@ -43,7 +43,7 @@ async function expectPitch(page, mask) {
         const observed = await page.evaluate(() => ({
             pitch: window.lastDiagnosticPitch,
             samples: window.diagnosticSamples,
-            status: document.querySelector('output').textContent,
+            context: Module.gameAudioContext?.state,
             focus: document.activeElement.id,
         }));
         throw new Error('Missing tone for input mask ' + mask + ': ' + JSON.stringify(observed), {cause: error});
@@ -69,8 +69,17 @@ async function verify(browserType, url) {
             if (response.status() >= 400) errors.push(response.url());
         });
         await page.addInitScript(observeSound);
-        await page.goto(url);
-        await page.keyboard.press('Enter');
+        async function boot() {
+            await page.goto(url);
+            await page.evaluate(() => {
+                Module.arguments.push('-autoboot_delay', '0', '-autoboot_script', '/observe.lua');
+                Module.preRun = [() => FS.writeFile('/observe.lua',
+                    'loaded=emu.add_machine_post_load_notifier(function() print("LOADED") end)')];
+                Module.print = line => { if (line === 'LOADED') window.restored = true; };
+            });
+            await page.keyboard.press('Enter');
+        }
+        await boot();
         await page.waitForFunction(() => {
             const screen = document.querySelector('canvas');
             return !screen.hidden && screen.width > 0 && screen.height > 0;
@@ -101,18 +110,18 @@ async function verify(browserType, url) {
         // Allow two 60-frame rewind checkpoints to accumulate before opening the menu.
         await page.waitForFunction(() => window.diagnosticSamples >= 3 * Module.gameAudioContext.sampleRate,
             null, {timeout: 180000});
+        await page.evaluate(require('./browser-storage.cjs'));
         await pressMenuKeys(page, ['r']);
-        await page.waitForFunction(() => document.querySelector('output').textContent === 'Game rewound.');
+        await page.waitForFunction(() => window.restored);
         await page.keyboard.down('j');
         await expectPitch(page, 1);
         await page.keyboard.up('j');
         await pressMenuKeys(page, ['Escape', 'Home', 'Enter', 'Home', 'Enter', 'Enter']);
-        await page.waitForFunction(() => document.querySelector('output').textContent === 'Game saved.');
-        await page.reload();
-        await page.keyboard.press('Enter');
+        await page.waitForFunction(() => storageWrites > 0);
+        await boot();
         await expectPitch(page, 0);
         await pressMenuKeys(page, ['Escape', 'Home', 'ArrowDown', 'Enter', 'Home', 'Enter']);
-        await page.waitForFunction(() => document.querySelector('output').textContent === 'Game loaded.');
+        await page.waitForFunction(() => window.restored);
         assert.deepEqual(errors, []);
         console.log(browserType.name() + ' verified video, both ports, four tones and persistent save/load');
     } finally {

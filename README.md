@@ -11,7 +11,7 @@ Web 与 Android TV 共用一张由 cc65 编译的 NES 卡带，运行在同一�
 
 Android TV 2.1.0（版本代码 3）在中文桌面显示「坦克大战」，其他语言显示 Battle City。Android 14 的 32 位电视应下载 GitHub Actions 中的 `game-tv-armeabi-v7a` 附件，解压后安装 `tv-armeabi-v7a.apk`。覆盖安装需要安装包签名一致。
 
-Web 版下载 `game-web`，解压其中的 `BattleCity-Web.zip` 并通过 HTTP 打开。页面打开后会预下载游戏，按 Enter 即可启动。下载中断后，若出现 `Press Enter to retry`，按 Enter 会接着下载缺少的分片。WASD 移动，J 或 K 开火。游戏与系统菜单保留英文。Android TV 支持通用手柄、Switch Pro 和配对 Joy-Con。
+Web 版下载 `game-web`，解压其中的 `BattleCity-Web.zip` 并通过 HTTP 打开。打开页面后会预下载游戏，按 Enter 启动。首帧显示前保留标题画面。下载中断后再按 Enter 补下载缺失分片。若引擎启动失败，按 Enter 重新加载页面，加载后再按 Enter 启动。WASD 移动，J 或 K 开火。游戏与系统菜单保留英文。Android TV 支持通用手柄、Switch Pro 和配对 Joy-Con。
 
 ## 操作
 
@@ -22,10 +22,16 @@ Web 版下载 `game-web`，解压其中的 `BattleCity-Web.zip` 并通过 HTTP �
 | 选择模式、开始或暂停 | 右 Shift 切换模式，Enter 确认 | Select 切换模式，Start 确认 |
 | 存档、读档和显示设置 | Esc | 左肩键 |
 | 直接回退 | R | 右肩键 |
+| 菜单移动、确认、返回 | 方向键、Enter、Backspace | 方向键、确认键、返回键 |
+| 存档写保护 | Delete | 西侧面键 |
 
 在电视上，一只 Switch Pro 手柄或一对左右 Joy-Con 各控制一名玩家。第一个操作手柄的人控制 1P。标题画面按 **−** 切换单双人，按 **＋** 进入选关，再按一次 **＋** 开战。按 **L** 打开系统菜单，菜单里按手柄上标的 **A** 确认、**B** 返回。
 
-System Menu 提供四个横排存档槽。左右选择槽位，已用槽位显示日期和画面预览，覆盖时可取消。在槽位上按 Delete 或手柄西侧面键可切换写保护。Web 在同一浏览器和站点下保留存档，Android TV 存在应用私有目录。在 Settings 里打开 Screen Settings，可以选择 4:3、Zoom、Dot-by-Dot 和 Full Screen，也可切换抗锯齿与扫描线。
+在电视系统中配对手柄后，进入 Settings → Controller Settings，同时按下同一只手柄的 L 和 R 可登记空闲玩家位。成对 Joy-Con 分别按左侧 L 和右侧 R。松开两个肩键后再使用菜单和回退。Web 的两个键盘玩家位始终可用。
+
+切到后台或对战中手柄断开会暂停游戏。回到前台、接好手柄并松开按键后，Web 按 Enter 恢复。电视上由断开的玩家按下并松开 Start（＋），仅切换后台时由 1P 操作。游戏内手动暂停状态会保留。
+
+System Menu 提供四个横排存档槽。左右选择槽位，已用槽位显示日期和画面预览，覆盖时可取消。Web 在同一浏览器和站点下保留存档，Android TV 存在应用私有目录。在 Settings 里打开 Screen Settings，可以选择 4:3、Zoom、Dot-by-Dot 和 Full Screen，也可切换抗锯齿与扫描线。
 
 [2.1.0 图案核对](runtime/cartridge/artwork.md)记录坦克、道具和桌面标识的实测结果。
 

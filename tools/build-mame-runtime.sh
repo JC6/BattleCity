@@ -49,7 +49,6 @@ python3 "$tree/scripts/build/file2str.py" "$repo/runtime/menu-regular.bdc" "$tre
         tv-startup tv-gamepads rewind-boundary
     )
     if [[ $platform == android ]]; then patches+=(tv-render); fi
-    if [[ $platform == web ]]; then patches+=(web-notices); fi
     for i in "${!patches[@]}"; do patches[i]="$repo/runtime/${patches[i]}.patch"; done
     # Include modified tracked files so removing a patch restores the pinned source.
     mapfile -t files < <({

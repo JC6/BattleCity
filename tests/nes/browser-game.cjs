@@ -89,11 +89,13 @@ async function start(page, entry = url) {
             const [mode, selection, stage, players, frame, y1, y2, cursor, design, board, shot1, shot2, shield, titleScroll, idleTimer, custom] =
                 message.slice(11).split(',').map(Number);
             window.gameState = {mode, selection, stage, players, frame, y1, y2, cursor, design, board, shot1, shot2, shield, titleScroll, idleTimer, custom};
+            window.recordMovement?.();
             if (window.observePress) window.observePress();
         };
     }, observer);
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => window.gameState?.mode === 0 && gameState.idleTimer > 0 && gameState.titleScroll === 0, null, {timeout: 120000});
+    await page.evaluate(require('./browser-storage.cjs'));
     // The emulator can start writing RAM before the first frame reaches SDL.
     await page.waitForFunction(() => {
         const sample = document.createElement('canvas');
@@ -271,8 +273,8 @@ async function renderFrames(page, count) {
     await page.waitForFunction(end => (window.presentationFrame || 0) >= end, initial + count);
 }
 
-async function menu(page, keys, message) {
-    await page.evaluate(() => { document.querySelector('output').textContent = ''; });
+async function menu(page, keys, persist = false) {
+    const before = persist && await page.evaluate(() => storageWrites);
     await page.locator('canvas').focus();
     for (const key of keys) {
         assert.ok(menuKeys.includes(key), key);
@@ -313,15 +315,7 @@ async function menu(page, keys, message) {
                 document.querySelector('#display').dataset.mode]);
         }, key);
     }
-    if (!message) return;
-    try {
-        await page.waitForFunction(value => document.querySelector('output').textContent === value,
-            message, {timeout: 30000});
-    } catch (error) {
-        await capture(page, 'menu-failure');
-        const status = await page.locator('output').textContent();
-        throw new Error('Menu expected ' + message + ', got ' + JSON.stringify(status), {cause: error});
-    }
+    if (persist) await page.waitForFunction(count => storageWrites > count, before);
 }
 
 // Observe the game's signed stereo PCM before Web Audio schedules it.
@@ -391,7 +385,7 @@ async function verifyScenarios(page, suite, players = 1, scenario = '') {
     const timeout = suite === 'game' ? 1800000 : suite === 'campaign' ? 600000 : 360000;
     await page.waitForFunction(() => window.scenarioResult, null, {timeout, polling: 100});
     const result = await page.evaluate(() => window.scenarioResult);
-    assert.equal(result, marker + (suite === 'audio' ? 'OK 27 full APU register traces' : 'OK'));
+    assert.equal(result, marker + (suite === 'audio' ? 'OK 27 full APU register traces + 6 mixes' : 'OK'));
     if (suite === 'opening') console.log(await page.evaluate(() => window.openingTrace));
     console.log('Chromium WebAssembly passed ' + result + (scenario ? ' ' + scenario : ''));
 }
@@ -477,7 +471,9 @@ async function verifySoloControls(page, suite) {
     if (suite === 'menu-samples') return;
     await menu(page, ['Home','Enter','End','Enter']);
     await menu(page, ['Home','ArrowRight','ArrowRight','Enter']);
+    await reachFocus(page,[.40,.704,.20,.061]);
     await capture(page, 'controller-settings');
+    await captureMenuSizes(page,'controller-settings');
     await menu(page, ['Home','Enter','Home','ArrowLeft','Enter']);
     // Detect the cyan collection title on black and measure its upward travel.
     await page.evaluate(() => {
@@ -671,14 +667,14 @@ async function verifyInterruptions(page) {
         await page.keyboard.press('j');
         await page.waitForTimeout(450);
         assert.deepEqual(await page.evaluate(() => gameState), frozen);
-        assert.equal(await page.locator('#hold').isVisible(),true);
+        assert.equal(await page.evaluate(() => Module.hostHold),true);
         await page.evaluate(() => window.dispatchEvent(new Event('focus')));
         await page.waitForTimeout(100);
         assert.deepEqual(await page.evaluate(() => gameState), frozen);
         await page.keyboard.press('Enter');
         await page.waitForFunction(frame => gameState.frame !== frame, frozen.frame);
         assert.equal(await page.evaluate(() => gameState.mode), frozen.mode);
-        assert.equal(await page.locator('#hold').isVisible(),false);
+        assert.equal(await page.evaluate(() => Module.hostHold),false);
         if (frozen.mode===2) {
             const cursor=await page.evaluate(() => gameState.cursor);
             await page.waitForTimeout(350);
@@ -688,29 +684,27 @@ async function verifyInterruptions(page) {
     await bothSizes('title');
     await menu(page,['Escape']);
     await page.waitForFunction(() => document.querySelector('#display').dataset.menu === '1');
+    const quotaError = page.waitForEvent('console', m => m.type() === 'error' && m.text().includes('Storage quota exceeded'));
     await page.evaluate(() => {
-        const sync=FS.syncfs;
-        try {
-            FS.syncfs=(_populate, done) => done(new Error('Storage quota exceeded'));
-            Module.persistGameState();
-        } finally { FS.syncfs=sync; }
-        Module.stateLoaded();
+        const sync = FS.syncfs;
+        let finish;
+        FS.syncfs = (_, done) => { finish = done; };
+        Module.persistGameState();
+        FS.writeFile('/local/queued', 'first');
+        Module.persistGameState();
+        FS.writeFile('/local/queued', 'latest');
+        Module.persistGameState();
+        FS.syncfs = sync;
+        finish(new Error('Storage quota exceeded'));
     });
-    assert.match(await page.locator('output').textContent(),/could not persist/i);
-    const notice = await page.locator('#notice').boundingBox();
-    const viewport = page.viewportSize();
-    assert.ok(notice.x >= .62*viewport.width && notice.y > .75*viewport.height,
-        'A storage error must leave the menu title and footer controls visible');
-    await capture(page,'storage-notice');
-    await page.keyboard.press('Escape');
-    assert.equal(await page.locator('#notice').isVisible(),false);
+    await quotaError;
+    await page.waitForFunction(() => storageWrites === 1);
+    assert.equal(await page.locator('#start,#loading,#notice,#hold,button,output').count(), 0);
     assert.equal(await page.evaluate(() => window.menuActive),true);
     await menu(page,['Backspace']);
     await page.waitForFunction(() => !window.menuActive);
-    await page.evaluate(() => Module.stateLoaded());
-    await page.waitForFunction(() => document.querySelector('#notice').hidden,null,{timeout:6000});
-    // Screenshots and notice timing can outlast the title's attract timer.
     await start(page);
+    assert.equal(await page.evaluate(() => FS.readFile('/local/queued', {encoding:'utf8'})), 'latest');
     await press(page,'s',() => gameState.selection===1);
     await press(page,'s',() => gameState.selection===2);
     await press(page,'Enter',() => gameState.mode===2);
@@ -809,7 +803,31 @@ async function verify(engine, suite) {
         await press(page, 'Enter', () => gameState.mode === 6);
         await press(page, 'Enter', () => gameState.mode === 1 && gameState.players === 2);
         await press(page, 'w', () => gameState.y1 < 188);
+        // Measure the host input edge, first changed RAM and next canvas submission.
+        // This deliberately excludes panel scan-out and Bluetooth latency.
+        await page.evaluate(() => {
+            window.addEventListener('keydown', () => {
+                const down = performance.now(), y = gameState.y2;
+                const context = Module.canvas.getContext('2d');
+                const draw = context.putImageData;
+                let moved;
+                window.recordMovement = () => {
+                    if (moved === undefined && gameState.y2 < y) moved = performance.now();
+                };
+                context.putImageData = function (...args) {
+                    const result = draw.apply(this, args);
+                    if (moved !== undefined) {
+                        window.inputTiming = {toMovement: moved - down, toCanvas: performance.now() - down};
+                        delete window.recordMovement;
+                        delete this.putImageData;
+                    }
+                    return result;
+                };
+            }, {once:true, capture:true});
+        });
         await press(page, 'ArrowUp', () => gameState.y2 < 188);
+        await page.waitForFunction(() => window.inputTiming);
+        console.log(engine.name(), 'P2 input timing (ms)', await page.evaluate(() => window.inputTiming));
         await press(page, 'n', () => gameState.mode === 1 && gameState.shot2 === 1);
         await press(page, 'Enter', () => gameState.mode === 5);
         const stopped = await page.evaluate(() => gameState.y2);
@@ -825,14 +843,14 @@ async function verify(engine, suite) {
         await capture(page, 'save-confirmation');
         const slotPath=await page.evaluate(() => Module.arguments[Module.arguments.indexOf('-state_directory')+1]+'/nes/1.sta');
         assert.equal(await page.evaluate(p => FS.analyzePath(p).exists,slotPath),false);
-        await menu(page, ['Enter'], 'Game saved.');
+        await menu(page, ['Enter'], true);
         const firstSlot = await slotDigest(page, 1);
         // Cancel an overwrite of slot one, then create slot four with the same controls.
         await menu(page, ['Escape','Home','Enter','Home','Enter','Backspace',
-            'Home','ArrowLeft','Enter','Enter'], 'Game saved.');
+            'Home','ArrowLeft','Enter','Enter'], true);
         assert.equal(await slotDigest(page, 1), firstSlot, 'cancel changed slot one');
         const fourthSlot = await slotDigest(page, 4);
-        await menu(page, ['Escape','Home','Enter','Home','Delete'], 'Slot lock saved.');
+        await menu(page, ['Escape','Home','Enter','Home','Delete'], true);
         // Check the compositor output for the NES background and visible
         // game pixels in the saved two-player preview.
         await renderFrames(page, 3);
@@ -869,12 +887,12 @@ async function verify(engine, suite) {
         const lockPath = await page.evaluate(() => Module.arguments[Module.arguments.indexOf('-state_directory')+1]+'/nes/1.sta.lock');
         assert.equal(await page.evaluate(p => FS.analyzePath(p).exists, lockPath), true, 'slot lock did not survive reload');
         assert.equal(await slotDigest(page, 1), firstSlot, 'locked save changed after reload');
-        await menu(page, ['Escape','Home','ArrowDown','Enter','Home','Enter'], 'Game loaded.');
+        await menu(page, ['Escape','Home','ArrowDown','Enter','Home','Enter']);
         await page.waitForFunction(() => gameState.mode === 5 && gameState.players === 2);
         assert.deepEqual(await page.evaluate(() => [gameState.stage, gameState.y1, gameState.y2]), saved);
-        await menu(page, ['Escape','Home','Enter','Home','Delete'], 'Slot lock saved.');
+        await menu(page, ['Escape','Home','Enter','Home','Delete'], true);
         assert.equal(await page.evaluate(p => FS.analyzePath(p).exists, lockPath), false, 'slot remained locked');
-        await menu(page, ['Home','Enter','Home','Enter'], 'Game saved.');
+        await menu(page, ['Home','Enter','Home','Enter'], true);
         await press(page, 'Enter', () => gameState.mode === 1);
         await page.keyboard.down('ArrowDown');
         try {

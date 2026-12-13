@@ -40,7 +40,7 @@ const labels = fs.readFileSync(labelsPath, 'utf8');
                     if (message.startsWith('BATTLECITY_ENDING_')) window.endingResult = message;
                 };
             }, {lua, labels, route});
-            await page.click('#start');
+            await page.keyboard.press('Enter');
             await page.waitForFunction(() => window.endingResult, null, {timeout:150000});
             const capture = await page.evaluate(() => {
                 const bytes = new Uint8Array(endingPcm.reduce((n,b)=>n+b.length,0));

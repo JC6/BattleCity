@@ -6,6 +6,60 @@ import static org.junit.Assert.*;
 import static org.jiangc.bc.input.InputHub.Button.*;
 
 public class InputHubTest {
+    @Test public void registrationRequiresOneCompleteControllerAndBothShouldersReleased() {
+        InputHub h = new InputHub();
+        h.connect(1,"pro",ControllerProfile.SWITCH_PRO);
+        h.connect(2,"pad");
+        h.setRegistering(true);
+        h.key(1,102,L1,true,false);
+        h.key(2,103,R1,true,false);
+        h.key(2,108,START,true,false);
+        assertEquals(0,h.joinActiveControllers());
+        h.key(1,103,R1,true,false);
+        assertEquals(1,h.joinActiveControllers());
+        assertTrue(h.playerController(0).portButtons().isEmpty());
+        h.key(2,102,L1,true,false);
+        assertEquals(3,h.joinActiveControllers());
+        h.setRegistering(false);
+        h.key(1,102,L1,false,false);
+        h.key(1,102,L1,true,false);
+        assertTrue(h.playerController(0).portButtons().isEmpty());
+        h.key(1,102,L1,false,false);
+        h.key(1,103,R1,false,false);
+        h.key(1,102,L1,true,false);
+        assertTrue(h.playerController(0).portButtons().contains(L1));
+        h.setRegistering(true);
+        h.key(1,103,R1,true,false);
+        assertEquals(0,h.disconnect(1));
+        h.setRegistering(false);
+        assertEquals(2,h.joinActiveControllers());
+        h.connect(3,"pro",ControllerProfile.SWITCH_PRO);
+        assertEquals(3,h.joinActiveControllers());
+        assertEquals(0,h.player(3));
+        h.key(3,103,R1,true,false);
+        assertTrue(h.playerController(0).portButtons().contains(R1));
+    }
+
+    @Test public void joyConPairRegistersAsOnePadAndDoesNotStealPlayerOne() {
+        InputHub h = new InputHub();
+        h.connect(1,"pro",ControllerProfile.SWITCH_PRO);
+        h.key(1,96,A,true,false);
+        assertEquals(1,h.joinActiveControllers());
+        h.setRegistering(true);
+        h.connect(2,"left",ControllerProfile.JOYCON_LEFT);
+        h.connect(3,"right",ControllerProfile.JOYCON_RIGHT);
+        h.key(2,102,L1,true,false);
+        assertEquals(1,h.joinActiveControllers());
+        h.key(3,103,R1,true,false);
+        assertEquals(3,h.joinActiveControllers());
+        assertEquals(1,h.player(2));
+        assertEquals(1,h.player(3));
+        assertTrue(h.playerController(1).portButtons().isEmpty());
+        h.disconnect(3);
+        assertEquals(1,h.joinActiveControllers());
+    }
+
+
     @Test public void resumingRequiresHeldKeysReleasedAndARecenteredStick() {
         InputHub h=new InputHub();
         h.connect(1,"pro",ControllerProfile.SWITCH_PRO);
