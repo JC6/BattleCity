@@ -8,7 +8,9 @@ local buttons=os.getenv("BATTLECITY_END_INPUT") or "neutral"
 local win=scenario=="solo" or scenario=="coop"
 local pair_routes={
     ["coop-stage42"]={stage=42,one=15000,two=45800,high=68100,kills={0,0,0,0,0,0,0,0}},
-    ["coop-stage18"]={stage=18,one=40400,two=68100,high=20000,kills={1,1,4,3,1,2,2,1}}
+    ["coop-stage18"]={stage=18,one=40400,two=68100,high=20000,kills={1,1,4,3,1,2,2,1}},
+    ["coop-six"]={stage=1,one=99900,two=100000,high=100000,kills={0,0,0,0,0,0,0,0},wide=true},
+    ["coop-seven"]={stage=1,one=1234500,two=2345600,high=3456700,kills={0,0,0,0,0,0,0,0},wide=true}
 }
 local switch_pair=pair_routes[buttons]
 local coop=scenario=="coop" or switch_pair
@@ -40,14 +42,26 @@ end
 local function event(name)
     if origin and not done then rows[#rows+1]=(frame-origin)..","..name;av(name) end
 end
+local result_header
+local function read_text(addr,width)
+    local vram=m.devices[":ppu"].spaces.videoram
+    local shown=""
+    for i=0,width-1 do
+        local tile=vram:read_u8(addr+i)
+        shown=shown..string.char(tile==0 and 32 or tile)
+    end
+    return shown
+end
 local function finish()
     if switch_pair then
         assert(bus:read_u8(a.players)==2 and bus:read_u8(a.selection)==1 and bus:read_u8(a.mode)==0)
-        local vram=m.devices[":ppu"].spaces.videoram
         local high=math.max(switch_pair.high,switch_pair.one,switch_pair.two)
-        for col,score in pairs({[5]=switch_pair.one,[15]=high,[24]=switch_pair.two}) do
-            local text=tostring(score)
-            for i=1,#text do assert(vram:read_u8(0x2060+col+i-1)==text:byte(i),"wrong title score") end
+        local layout=switch_pair.wide and "I-%7d HI-%7d II-%7d " or "  I-%6d HI-%6d II-%5d   "
+        local title=read_text(0x2060,32)
+        if result_header~=string.format("HI-SCORE %7d",switch_pair.high)
+            or title~=string.format(layout,switch_pair.one,high,switch_pair.two) then
+            print("BATTLECITY_ENDING_FAILED result ["..tostring(result_header).."] title ["..title.."]")
+            done=true;m:exit();return
         end
         av("two-player-title",string.format("%d/%d/%d",switch_pair.one,high,switch_pair.two))
     end
@@ -187,6 +201,9 @@ if av_path then
 end
 ending_frames=emu.add_machine_frame_notifier(function()
     frame=frame+1
+    if switch_pair and score_frame and frame==score_frame+30 then
+        result_header=read_text(0x2068,16)
+    end
     if av_path and origin then
         local mode=bus:read_u8(a.mode)
         if previous_mode~=mode then av("mode",mode);previous_mode=mode end

@@ -133,16 +133,6 @@ static void text(u8 x, u8 y, const char *s) {
   while (*s)
     REG(0x2007) = *s++;
 }
-static void number(u8 x, u8 y, unsigned long value, u8 digits) {
-  char buffer[8];
-  buffer[digits] = 0;
-  while (digits) {
-    buffer[--digits] = '0' + value % 10;
-    value /= 10;
-  }
-  while (buffer[digits]=='0' && buffer[digits+1]) buffer[digits++]=' ';
-  text(x, y, buffer);
-}
 void hide_sprites(void);
 static void begin_screen(void) {
   u16 i;
@@ -197,12 +187,28 @@ static void brick_word(u8 x, u8 y, const u8 *tiles, u8 width, u8 stride) {
     tiles += stride;
   }
 }
-static void title_score(u8 end, unsigned long score) {
-  if (score) number(end-7,3,score,7);
-  else text(end-2,3,"00");
+enum { TITLE_SCORE, RESULT_SCORE, BONUS_SCORE };
+/* Use the same seven tiles for the initial score and its in-play refresh. */
+static void draw_score(u16 addr, const u8 *digits, u8 format) {
+  u8 i, tile, blank=1;
+  if (format!=BONUS_SCORE) ppu(addr);
+  for (i=0;i<7;++i) {
+    if (digits[i] || i==6 || (i==5 && format==TITLE_SCORE)) blank=0;
+    tile=blank ? ' ' : '0'+digits[i];
+    if (format==BONUS_SCORE) enqueue(addr+i,tile);
+    else REG(0x2007)=tile;
+  }
+}
+/* Keep the page reveal on its original frame now that digits are cached. */
+static void end_score_screen(u8 start, u8 frames) {
+  while ((u8)(video_clock-start)<frames) wait_frame();
+  end_screen();
 }
 static void title(void) {
+  u8 start=video_clock;
   u8 show_second=demo ? selection==1 : players==2;
+  /* HI already covers both players. II alone only has five digits. */
+  u8 wide=high_digits[0] || (show_second && score_digits[1][1]);
   begin_screen();
   title_scroll=demo ? 3 : 1;
   sprite_phase=0; demo=0; mode=TITLE;
@@ -213,12 +219,12 @@ static void title(void) {
   REG(0x2007) = 6; REG(0x2007) = 22; REG(0x2007) = 48;
   brick_word(3, 6, large_letters + WORD_BATTLE, 24, 24);
   brick_word(8, 11, large_letters + WORD_CITY, 16, 16);
-  title_score(10,scores[0]);
-  title_score(20,high_score);
-  text(2,3,"I-");
-  text(11,3,"HI-");
+  draw_score(0x2060u+(wide ? 2 : 3),score_digits[0],TITLE_SCORE);
+  draw_score(0x2060u+13,high_digits,TITLE_SCORE);
+  text(wide ? 0 : 2,3,"I-");
+  text(wide ? 10 : 11,3,"HI-");
   if (show_second) {
-    title_score(29,scores[1]);
+    draw_score(0x2060u+(wide ? 24 : 22),score_digits[1],TITLE_SCORE);
     text(21,3,"II-");
   }
   text(11, 17, "1 PLAYER");
@@ -226,7 +232,7 @@ static void title(void) {
   text(11, 21, "CONSTRUCTION");
   text(11, 23, "\xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8");
   text(11, 25, "\xa9" "1985 BNEI");
-  end_screen();
+  end_score_screen(start,6);
 }
 #pragma static-locals (push,on)
 #pragma bss-name (push,"ZEROPAGE")
@@ -521,6 +527,7 @@ static void next_stage(void) {
   wait_frame();
   start_stage();
 }
+#define PLAYER_SCORE_ADDR(p) (0x2120u+((p) ? 22 : 4))
 static void result(void) {
   u8 p, k, q, start = video_clock;
   tally_row=0;
@@ -537,13 +544,17 @@ static void result(void) {
     static const u8 attrs[24]={0,0,80,80,160,160,0,0, 80,80,80,0,0,80,80,80, 10,10,10,0,0,10,10,10};
     for (k=0;k<8;++k) REG(0x2007)=attrs[8*q+k];
   }
-  text(8,3,"HI-SCORE"); number(18,3,high_score,6);
-  text(12,5,"STAGE"); number(18,5,stage+1,2);
+  text(8,3,"HI-SCORE"); draw_score(0x2060u+17,high_digits,RESULT_SCORE);
+  text(12,5,"STAGE");
+  q=stage+1;
+  ppu(0x20b2);
+  REG(0x2007)=q<10 ? ' ' : '0'+q/10;
+  REG(0x2007)='0'+q%10;
   text(6,23,"TOTAL");
   ppu(0x22cc); for (q=0;q<8;++q) REG(0x2007)=20;
   for (p=0; p<players; ++p) {
     text(p ? 21 : 3,7,p ? "II-PLAYER" : "I-PLAYER");
-    number(p ? 22 : 4,9,scores[p],7);
+    draw_score(PLAYER_SCORE_ADDR(p),score_digits[p],RESULT_SCORE);
     totals[p]=counted[p]=0;
     for (k=0;k<4;++k) {
       text(p ? 26 : 8,12+k*3,"PTS");
@@ -554,7 +565,7 @@ static void result(void) {
   for (k=0;k<4;++k)
     for (q=0;q<4;++q)
       sprite(104+(q&1)*8,76+k*24+(q>>1)*8,61+k*16+q,2);
-  end_screen();
+  end_score_screen(start,players==2 ? 9 : 7);
   tally_row=0;
   tally_frame=start+(players==2 ? 42 : 40);
 }
@@ -599,11 +610,7 @@ static void tally(void) {
         queue_digits(0x2340u+(p ? 25 : 6),1000);
         row=0x2320u+(p ? 22 : 3);
         for (n=0;n<5;++n) enqueue(row+n,"BONUS"[n]);
-        row=0x2120u+(p ? 29 : 11);
-        {
-          unsigned long score=scores[p];
-          for (n=0;n<7;++n) { enqueue(row--,'0'+score%10); score/=10; }
-        }
+        draw_score(PLAYER_SCORE_ADDR(p),score_digits[p],BONUS_SCORE);
       }
     }
     ++tally_row; tally_frame+=120;

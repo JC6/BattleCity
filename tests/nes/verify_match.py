@@ -26,14 +26,15 @@ def main():
     cases = [("attract", "", key) for key in ("start", "select", "p2-start", "p2-select", "natural")]
     cases.extend(("ending", name, keys) for name in ("solo", "coop", "base", "lives")
                  for keys in ("neutral", "tap", "hold"))
-    cases.extend(("ending", "base", keys) for keys in ("record","coop-stage18","coop-stage42"))
+    extra_endings = ("record", "coop-stage18", "coop-stage42", "coop-six", "coop-seven")
+    cases.extend(("ending", "base", keys) for keys in extra_endings)
     cases.extend(("campaign", name, "neutral") for name in ("solo", "coop"))
     with tempfile.TemporaryDirectory() as work:
         for suite, name, keys in cases:
             env = {k: v for k, v in os.environ.items() if not k.startswith("BATTLECITY_")}
             env.update(SDL_VIDEODRIVER="dummy", BATTLECITY_LABELS=str(labels),
                        BATTLECITY_SCENARIO=name, BATTLECITY_END_INPUT=keys, BATTLECITY_ATTRACT_INPUT=keys)
-            if name and keys not in ("record","coop-stage18","coop-stage42"):
+            if name and keys not in extra_endings:
                 base = HERE / "fixtures" / suite / name
                 env["BATTLECITY_GOLDENS"] = str(base.with_suffix(".csv"))
                 if suite == "campaign":

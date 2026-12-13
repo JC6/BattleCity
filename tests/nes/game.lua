@@ -427,6 +427,30 @@ end
 local function stages()
     -- Set up the final enemy in each stage. A projectile must score the hit
     -- and run the real clear, result-screen and next-stage code.
+    local vram=machine.devices[":ppu"].spaces.videoram
+    local function expect_text(start,expected)
+        local shown=""
+        for i=0,#expected-1 do
+            local tile=vram:read_u8(start+i)
+            shown=shown..string.char(tile==0 and 32 or tile)
+        end
+        assert(shown==expected,string.format("at %04x expected [%s], displayed [%s]",start,expected,shown))
+    end
+    local function expect_score(player,expected)
+        assert(score("scores",player*4)==expected,"wrong score for P"..(player+1))
+        -- Include a blank tile on each side so shifted or stale digits fail.
+        expect_text(0x2120+(player==0 and 3 or 21),string.format(" %7d ",expected))
+    end
+    local function expect_bonus(player,bonus)
+        expect_text(0x2320+(player==0 and 3 or 22),bonus==0 and "     " or "BONUS")
+        expect_text(0x2340+(player==0 and 3 or 22),bonus==0 and "    " or "1000")
+    end
+    local function seed_score(player,value)
+        for i=0,3 do put("scores",(value>>(8*i))&255,player*4+i) end
+        for i=6,0,-1 do put("score_digits",value%10,player*7+i);value=value//10 end
+    end
+    -- Before the last hit (+100), exercise carries, an extra life, and rollover.
+    local seeds={[0]=2200,[4]=9800,[5]=18900,[6]=98900,[7]=998900,[8]=1234400,[9]=9998900}
     local heard, cue_tap = {}, nil
     once(function()
         local base=addresses.audio_commands
@@ -435,9 +459,11 @@ local function stages()
         end)
     end)
     for stage=0,34 do
-        local before1,before2
+        local before1,before2,lives
         once(function()
             assert(get("stage")==stage and get("mode")==1)
+            if seeds[stage] then seed_score(0,seeds[stage]) end
+            if stage==2 then seed_score(1,2300) end
             before1=score("scores");before2=score("scores",4)
             for i=0,7 do put("kills",0,i) end
             if stage==1 then put("kills",1,4) end -- tie after P1's final hit
@@ -455,12 +481,23 @@ local function stages()
         end)
         until_value("mode",3,nil,500)
         if stage==0 then replay(false) end
+        until_value("tally_row",5,nil,500)
+        once(function()
+            expect_text(0x20ac,string.format("STAGE %2d",stage+1))
+            expect_score(0,before1+100)
+            expect_score(1,before2)
+            lives=get("lives")
+        end)
         until_value("tally_row",6,nil,500)
+        wait(2) -- Let the queued tiles reach VRAM.
         once(function()
             local bonus1=(stage==0 or stage>=4) and 1000 or 0
             local bonus2=stage==2 and 1000 or 0
-            assert(score("scores")==before1+100+bonus1 and score("scores",4)==before2+bonus2,
-                "co-op clear bonus, stage "..(stage+1))
+            expect_score(0,(before1+100+bonus1)%10000000)
+            expect_score(1,before2+bonus2)
+            expect_bonus(0,bonus1)
+            expect_bonus(1,bonus2)
+            assert(get("lives")==lives+(stage==5 and 1 or 0),"extra life at 20000")
             if stage==3 then put("lives",3,1) end
         end)
         if stage==0 then wait(68);replay(false) end
