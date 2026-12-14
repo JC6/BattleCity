@@ -26,7 +26,7 @@ def main():
     cases = [("attract", "", key) for key in ("start", "select", "p2-start", "p2-select", "natural")]
     cases.extend(("ending", name, keys) for name in ("solo", "coop", "base", "lives")
                  for keys in ("neutral", "tap", "hold"))
-    extra_endings = ("record", "coop-stage18", "coop-stage42", "coop-six", "coop-seven")
+    extra_endings = ("record", "coop-stage18", "coop-stage42", "coop-six", "coop-seven", "coop-record-seven")
     cases.extend(("ending", "base", keys) for keys in extra_endings)
     cases.extend(("campaign", name, "neutral") for name in ("solo", "coop"))
     with tempfile.TemporaryDirectory() as work:

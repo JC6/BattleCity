@@ -10,7 +10,8 @@ local pair_routes={
     ["coop-stage42"]={stage=42,one=15000,two=45800,high=68100,kills={0,0,0,0,0,0,0,0}},
     ["coop-stage18"]={stage=18,one=40400,two=68100,high=20000,kills={1,1,4,3,1,2,2,1}},
     ["coop-six"]={stage=1,one=99900,two=100000,high=100000,kills={0,0,0,0,0,0,0,0},wide=true},
-    ["coop-seven"]={stage=1,one=1234500,two=2345600,high=3456700,kills={0,0,0,0,0,0,0,0},wide=true}
+    ["coop-seven"]={stage=1,one=1234500,two=2345600,high=3456700,kills={0,0,0,0,0,0,0,0},wide=true},
+    ["coop-record-seven"]={stage=1,one=3456700,two=2345600,high=1234500,kills={0,0,0,0,0,0,0,0},wide=true}
 }
 local switch_pair=pair_routes[buttons]
 local coop=scenario=="coop" or switch_pair
@@ -28,8 +29,10 @@ for tag,port in pairs(m.ioport.ports) do
 end
 local frame,origin,done,score_frame=0,nil,false,nil
 local capture=os.getenv("BATTLECITY_CAPTURE_DIR")
-local record=buttons=="record" or (switch_pair and switch_pair.two>switch_pair.high)
+local best=switch_pair and math.max(switch_pair.one,switch_pair.two)
+local record=buttons=="record" or (switch_pair and best>switch_pair.high)
 local record_seen=false
+local game_over_at,record_at,note_at,title_at
 local rows={}
 local finish_at
 local av_path=os.getenv("BATTLECITY_AV_TRACE")
@@ -55,7 +58,7 @@ end
 local function finish()
     if switch_pair then
         assert(bus:read_u8(a.players)==2 and bus:read_u8(a.selection)==1 and bus:read_u8(a.mode)==0)
-        local high=math.max(switch_pair.high,switch_pair.one,switch_pair.two)
+        local high=math.max(switch_pair.high,best)
         local layout=switch_pair.wide and "I-%7d HI-%7d II-%7d " or "  I-%6d HI-%6d II-%5d   "
         local title=read_text(0x2060,32)
         if result_header~=string.format("HI-SCORE %7d",switch_pair.high)
@@ -65,7 +68,15 @@ local function finish()
         end
         av("two-player-title",string.format("%d/%d/%d",switch_pair.one,high,switch_pair.two))
     end
-    if record then assert(record_seen,"high-score screen did not display the reference lettering and score") end
+    if record then
+        assert(record_seen,"high-score screen did not display the reference lettering and score")
+        -- Check actual rendering and the first pulse, even without an AV trace.
+        if not game_over_at or record_at~=game_over_at+128 or note_at~=record_at+2 or title_at~=record_at+461 then
+            print("BATTLECITY_ENDING_FAILED game-over "..tostring(game_over_at).." record "..tostring(record_at)
+                .." first note "..tostring(note_at).." title "..tostring(title_at))
+            done=true;m:exit();return
+        end
+    end
     if av_path then
         local out=assert(io.open(av_path,"w"))
         out:write(table.concat(av_rows,"\n"),"\n");out:close()
@@ -167,6 +178,8 @@ local function oncall(addr,name)
         if (pc==addr or pc==addr+1) and origin and (name~="game-over" or score_frame) then
             event(name)
             if name=="tally" then score_frame=frame end
+            if name=="game-over" then game_over_at=frame end
+            if name=="title" then title_at=frame end
             if name=="next" or name=="title" then
                 if av_path or switch_pair then finish_at=frame+20 else finish() end
             end
@@ -187,17 +200,38 @@ end
 local over_at,previous_ink,previous_mode,previous_total_ink
 local observed_row=tonumber(os.getenv("BATTLECITY_TALLY_OBSERVE") or "")
 local previous_count_mask
+if record then
+    tap(0x2001,"install_write_tap",function(_,v)
+        if v==0x1e and bus:read_u8(a.mode)==8 then record_at=record_at or frame end
+    end)
+end
 if av_path then
     for cue=24,26 do
         tap(a.audio_commands+cue,"install_write_tap",function(_,v)
             if origin and v==1 then over_at=over_at or frame;av("cue-"..cue) end
         end)
     end
-    for _,register in ipairs({0x4000,0x4002,0x4003,0x4004,0x4006,0x4007,0x4008,0x400a,0x400b}) do
-        tap(register,"install_write_tap",function(_,v)
-            if over_at and frame<=over_at+125 then av(string.format("apu-%04x",register),v) end
-        end)
+end
+local registers=av_path and {0x4000,0x4002,0x4003,0x4004,0x4006,0x4007,0x4008,0x400a,0x400b}
+    or record and {0x4003} or {}
+for _,register in ipairs(registers) do
+    tap(register,"install_write_tap",function(_,v)
+        if register==0x4003 and record and bus:read_u8(a.mode)==8 then note_at=note_at or frame end
+        if over_at and frame<=over_at+125 then av(string.format("apu-%04x",register),v) end
+    end)
+end
+local function full_record_digits()
+    -- Ten 4x4 digits follow 25 letters in the cartridge's large typeface.
+    local vram=m.devices[":ppu"].spaces.videoram
+    local score=tostring(best)
+    for i=1,7 do
+        local glyph=a.large_letters+25*16+tonumber(score:sub(i,i))*4
+        for row=0,3 do for col=0,3 do
+            local addr=0x2000+32*(13+row)+2+4*(i-1)+col
+            if vram:read_u8(addr)~=bus:read_u8(glyph+40*row+col) then return false end
+        end end
     end
+    return true
 end
 ending_frames=emu.add_machine_frame_notifier(function()
     frame=frame+1
@@ -255,6 +289,7 @@ ending_frames=emu.add_machine_frame_notifier(function()
         end
         -- 4x4-cell outlines measured in the 185900 Switch frame at 43:36.
         local digits=switch_pair and outline(80,104,40)==0x46777a6 or (not switch_pair and outline(48,104,48)==0xa79a5774)
+        if best and best>=1000000 then digits=full_record_digits() end
         record_seen=outline(16,52,56)==0x5f1b57f1 and digits
         if record_seen and capture then
             local f=assert(io.open(capture.."/record.bgra","wb"));f:write(data);f:close()

@@ -45,6 +45,7 @@ enum {
 };
 extern u8 pads[2], dirty_count, dirty_high[], dirty_low[], dirty_tile[];
 void wait_frame(void);
+void wait_tick(void);
 void read_pads(void);
 void draw_demo_bricks(void);
 Tank tanks[SLOTS];
@@ -124,6 +125,7 @@ static const u8 palettes[] = {
   15,24,39,56, 15,10,27,59, 15,12,16,32, 15,4,22,32
 };
 
+#pragma code-name ("TITLE")
 static void ppu(u16 addr) {
   REG(0x2006) = addr >> 8;
   REG(0x2006) = addr;
@@ -132,6 +134,18 @@ static void text(u8 x, u8 y, const char *s) {
   ppu(0x2000u + (u16)y * 32 + x);
   while (*s)
     REG(0x2007) = *s++;
+}
+/* Initial page drawing runs with rendering off. Decimal conversion here also
+   sets the vblank phase of the title and tally, including the APU writes. */
+static void number(u8 x, u8 y, unsigned long value, u8 digits) {
+  char buffer[8];
+  buffer[digits] = 0;
+  while (digits) {
+    buffer[--digits] = '0' + value % 10;
+    value /= 10;
+  }
+  while (buffer[digits]=='0' && buffer[digits+1]) buffer[digits++]=' ';
+  text(x, y, buffer);
 }
 void hide_sprites(void);
 static void begin_screen(void) {
@@ -187,44 +201,62 @@ static void brick_word(u8 x, u8 y, const u8 *tiles, u8 width, u8 stride) {
     tiles += stride;
   }
 }
-enum { TITLE_SCORE, RESULT_SCORE, BONUS_SCORE };
-/* Use the same seven tiles for the initial score and its in-play refresh. */
-static void draw_score(u16 addr, const u8 *digits, u8 format) {
-  u8 i, tile, blank=1;
-  if (format!=BONUS_SCORE) ppu(addr);
-  for (i=0;i<7;++i) {
-    if (digits[i] || i==6 || (i==5 && format==TITLE_SCORE)) blank=0;
-    tile=blank ? ' ' : '0'+digits[i];
-    if (format==BONUS_SCORE) enqueue(addr+i,tile);
-    else REG(0x2007)=tile;
-  }
+/* A taken branch across a page adds a cycle. Keep each loop on one page.
+   The title is drawn during the GAME OVER audio tail, so the time spent
+   between vblanks matters even while rendering is disabled. */
+#define DELAY_5N_PLUS_1(label,n) \
+  __asm__("ldx #" #n); \
+  __asm__(#label ": dex"); \
+  __asm__("bne " #label)
+#pragma bss-name(push,"ZEROPAGE")
+static u8 title_end, wide_title;
+#pragma bss-name(pop)
+#pragma code-name(push,"SCORE_TEXT")
+static void title_score(unsigned long score) {
+  /* The zero-page column and width selection save 25 cycles per player. */
+  DELAY_5N_PLUS_1(score_delay,4);
+  __asm__("nop");
+  __asm__("nop");
+  if (score) number(title_end-7,3,score,7);
+  else text(title_end-2,3,"00");
 }
-/* Keep the page reveal on its original frame now that digits are cached. */
-static void end_score_screen(u8 start, u8 frames) {
-  while ((u8)(video_clock-start)<frames) wait_frame();
-  end_screen();
-}
+#pragma code-name(pop)
 static void title(void) {
-  u8 start=video_clock;
   u8 show_second=demo ? selection==1 : players==2;
-  /* HI already covers both players. II alone only has five digits. */
-  u8 wide=high_digits[0] || (show_second && score_digits[1][1]);
   begin_screen();
+  /* HI already includes both players. II has only five columns by default. */
+  wide_title=high_digits[0] || (score_digits[1][1] && show_second);
   title_scroll=demo ? 3 : 1;
   sprite_phase=0; demo=0; mode=TITLE;
   counted[0]=0x9c; counted[1]=0x56;
   totals[0]=255; totals[1]=0;
   battle_ticks=0;
-  ppu(0x3f01);
+  /* Direct palette addressing leaves 78 cycles after selecting the standard layout. */
+  DELAY_5N_PLUS_1(title_delay,14);
+  __asm__("bit $00");
+  __asm__("nop");
+  __asm__("nop");
+  REG(0x2006)=0x3f;
+  REG(0x2006)=0x01;
   REG(0x2007) = 6; REG(0x2007) = 22; REG(0x2007) = 48;
   brick_word(3, 6, large_letters + WORD_BATTLE, 24, 24);
   brick_word(8, 11, large_letters + WORD_CITY, 16, 16);
-  draw_score(0x2060u+(wide ? 2 : 3),score_digits[0],TITLE_SCORE);
-  draw_score(0x2060u+13,high_digits,TITLE_SCORE);
-  text(wide ? 0 : 2,3,"I-");
-  text(wide ? 10 : 11,3,"HI-");
+  title_end=wide_title ? 9 : 10;
+  title_score(scores[0]);
+  /* HI has a fixed right edge, so it skips the six-cycle column choice. */
+  title_end=20;
+  __asm__("bit $00");
+  __asm__("bit $00");
+  title_score(high_score);
+  /* Writing the two tiles directly leaves 446 cycles for both labels to
+     finish in phase with the second score and the first menu row. */
+  ppu(wide_title ? 0x2060 : 0x2062);
+  REG(0x2007)='I'; REG(0x2007)='-';
+  DELAY_5N_PLUS_1(label_delay,89);
+  text(wide_title ? 10 : 11,3,"HI-");
   if (show_second) {
-    draw_score(0x2060u+(wide ? 24 : 22),score_digits[1],TITLE_SCORE);
+    title_end=wide_title ? 31 : 29;
+    title_score(scores[1]);
     text(21,3,"II-");
   }
   text(11, 17, "1 PLAYER");
@@ -232,10 +264,12 @@ static void title(void) {
   text(11, 21, "CONSTRUCTION");
   text(11, 23, "\xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8");
   text(11, 25, "\xa9" "1985 BNEI");
-  end_score_screen(start,6);
+  end_screen();
 }
+#undef DELAY_5N_PLUS_1
 #pragma static-locals (push,on)
 #pragma bss-name (push,"ZEROPAGE")
+#pragma code-name ("STAGES")
 static u8 block(u8 x, u8 y) { return (y >> 4) * 13 + (x >> 4); }
 static u8 quadrant(u8 x, u8 y) {
   return 1u << (((y & 8) >> 2) + ((x & 8) >> 3));
@@ -527,7 +561,9 @@ static void next_stage(void) {
   wait_frame();
   start_stage();
 }
-#define PLAYER_SCORE_ADDR(p) (0x2120u+((p) ? 22 : 4))
+#define SCORE_COLUMN(p) ((p) ? 22 : 4)
+#pragma static-locals(push,on)
+#pragma bss-name(push,"ZEROPAGE")
 static void result(void) {
   u8 p, k, q, start = video_clock;
   tally_row=0;
@@ -540,21 +576,20 @@ static void result(void) {
   ppu(0x3f07); REG(0x2007)=22;
   ppu(0x3f0b); REG(0x2007)=39;
   ppu(0x23c0);
-  for (q=0;q<3;++q) {
+  {
     static const u8 attrs[24]={0,0,80,80,160,160,0,0, 80,80,80,0,0,80,80,80, 10,10,10,0,0,10,10,10};
-    for (k=0;k<8;++k) REG(0x2007)=attrs[8*q+k];
+    for (k=0;k<24;++k) REG(0x2007)=attrs[k];
   }
-  text(8,3,"HI-SCORE"); draw_score(0x2060u+17,high_digits,RESULT_SCORE);
-  text(12,5,"STAGE");
-  q=stage+1;
-  ppu(0x20b2);
-  REG(0x2007)=q<10 ? ' ' : '0'+q/10;
-  REG(0x2007)='0'+q%10;
+  text(8,3,"HI-SCORE");
+  /* Keep the last digit at column 23. */
+  k=high_digits[0]!=0;
+  number(18-k,3,high_score,6+k);
+  text(12,5,"STAGE"); number(18,5,stage+1,2);
   text(6,23,"TOTAL");
   ppu(0x22cc); for (q=0;q<8;++q) REG(0x2007)=20;
   for (p=0; p<players; ++p) {
     text(p ? 21 : 3,7,p ? "II-PLAYER" : "I-PLAYER");
-    draw_score(PLAYER_SCORE_ADDR(p),score_digits[p],RESULT_SCORE);
+    number(SCORE_COLUMN(p),9,scores[p],7);
     totals[p]=counted[p]=0;
     for (k=0;k<4;++k) {
       text(p ? 26 : 8,12+k*3,"PTS");
@@ -565,16 +600,43 @@ static void result(void) {
   for (k=0;k<4;++k)
     for (q=0;q<4;++q)
       sprite(104+(q&1)*8,76+k*24+(q>>1)*8,61+k*16+q,2);
-  end_score_screen(start,players==2 ? 9 : 7);
+  end_screen();
   tally_row=0;
   tally_frame=start+(players==2 ? 42 : 40);
+  /* The shorter attribute loop needs 16 cycles for one player and 17
+     for two to rejoin the six-cycle wait_frame loop in phase. */
+  if (players==2) __asm__("nop");
+  __asm__("bit $00");
+  __asm__("nop");
+  __asm__("nop");
 }
+#pragma bss-name(pop)
+#pragma static-locals(pop)
+#pragma code-name ("TALLY")
 static void queue_digits(u16 end, u16 n) {
   do {
     enqueue(end--,'0'+n%10);
     n/=10;
   } while (n);
 }
+#pragma code-name(push,"BONUS_SCORE")
+#pragma static-locals(push,on)
+#pragma bss-name(push,"ZEROPAGE")
+/* In-place updates use cached digits and clear all seven columns, including
+   when an award rolls the score back to zero. */
+static void refresh_score(u8 p) {
+  u8 n,blank=1,tile;
+  u8 column=0x20+SCORE_COLUMN(p);
+  const u8 *digits=score_digits[p];
+  for (n=0;n<7;++n) {
+    tile=digits[n];
+    if (tile || n==6) blank=0;
+    enqueue(0x2100u | column++,blank ? ' ' : '0'+tile);
+  }
+}
+#pragma bss-name(pop)
+#pragma static-locals(pop)
+#pragma code-name(pop)
 static void tally(void) {
   u8 p, n, active=0;
   u16 row;
@@ -610,24 +672,22 @@ static void tally(void) {
         queue_digits(0x2340u+(p ? 25 : 6),1000);
         row=0x2320u+(p ? 22 : 3);
         for (n=0;n<5;++n) enqueue(row+n,"BONUS"[n]);
-        draw_score(PLAYER_SCORE_ADDR(p),score_digits[p],BONUS_SCORE);
+        refresh_score(p);
       }
     }
     ++tally_row; tally_frame+=120;
   } else if (ending==STAGE_WON) next_stage();
   else finish_loss_tally();
 }
-/* Store the extra wait outside the original code/data layout so saves made
-   anywhere within the previous cartridge retain valid program counters. */
+/* Keep the three-frame loss delay outside the timing-sensitive tally. */
 #pragma code-name(push, "ENDING")
 static void finish_loss_tally(void) {
   wait_frame(); wait_frame(); wait_frame();
   game_over_page();
 }
 #pragma code-name(pop)
-/* Start GAME OVER with the Construction reset. Both routines retain their
-   addresses for suspended games. The clear and tail jump cost nine cycles.
-   BIT zp makes that twelve, two full iterations of wait_frame's polling
+/* Start GAME OVER with the Construction reset. The clear and tail jump
+   cost nine cycles. BIT zp makes that twelve, two iterations of wait_frame's polling
    loop, so the next vblank and the sound register writes stay in phase. */
 #pragma code-name(push, "CLEANUP")
 static void game_over_page(void) {
@@ -636,6 +696,7 @@ static void game_over_page(void) {
   draw_game_over();
 }
 #pragma code-name(pop)
+#pragma code-name(push,"TITLE")
 static void draw_game_over(void) {
   begin_screen();
   mode = GAME_OVER_PAGE;
@@ -647,9 +708,10 @@ static void draw_game_over(void) {
   PLAY_CUE(OVER_PULSE2);
   PLAY_CUE(OVER_TRIANGLE);
 }
+#pragma code-name(pop)
 static void finish_game(void) {
   unsigned long best = scores[0] > scores[1] ? scores[0] : scores[1];
-  u8 x = 26;
+  u8 i=0;
   if (best <= high_score) {
     title();
     return;
@@ -661,17 +723,25 @@ static void finish_game(void) {
   ppu(0x3f01);
   REG(0x2007) = 15; REG(0x2007) = 6; REG(0x2007) = 0;
   brick_word(2, 6, large_letters + WORD_HISCORE, 28, 28);
-  do {
-    brick_word(x, 13, large_letters + WORD_DIGITS + (u8)(best % 10) * 4, 4, 40);
-    x -= 4;
-    best /= 10;
-  } while (best);
+  /* A new record is positive. Draw its significant digits from the cache,
+     keeping the units digit at column 26. */
+  while (!high_digits[i]) ++i;
+  for (; i<7; ++i)
+    brick_word(2+i*4,13,large_letters+WORD_DIGITS+high_digits[i]*4,4,40);
+  /* The record page and its three cues start six vblanks after finish_game.
+     Idle without submitting an extra OAM transfer. Five cycles before the
+     poll and two after it preserve the phase of the audio interrupts. */
+  __asm__("bit $00");
+  __asm__("nop");
+  while ((u8)(video_clock-frame)<5) wait_tick();
+  __asm__("nop");
   end_screen();
   battle_ticks = 0;
   PLAY_CUE(RECORD_PULSE1);
   PLAY_CUE(RECORD_PULSE2);
   PLAY_CUE(RECORD_TRIANGLE);
 }
+#pragma code-name ("CODE")
 void snapshot_occupancy(void);
 u8 __fastcall__ move_tank(u8 i, u8 direction);
 void __fastcall__ fire(u8 i);
@@ -702,6 +772,7 @@ static void spawn_enemy(void) {
   enqueue(0x207du + (u16)((20 - spawned) >> 1) * 32 + ((20 - spawned) & 1), 14);
   spawn_clock = spawn_interval();
 }
+#pragma code-name(push,"STAGES")
 static void award(u8 player, u8 hundreds) {
   static const u16 points[]={0,100,200,300,400,500,600,700,800,900,1000};
   u8 digit=4, carry=hundreds;
@@ -726,6 +797,7 @@ static void award(u8 player, u8 hundreds) {
   if (scores[player] >= 10000000ul)
     scores[player] -= 10000000ul;
 }
+#pragma code-name(pop)
 static void score_enemy(u8 target, u8 owner) {
   Tank *t = tank_slots[target];
   PLAY_CUE(ENEMY_BLAST);

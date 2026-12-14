@@ -120,6 +120,15 @@ nmi:
     pla
 irq:
     rti
+; Wait for the clock only. The record page is still blank during this tick.
+.segment "SCORE_TEXT"
+.export _wait_tick
+_wait_tick:
+    lda _video_clock
+:   cmp _video_clock
+    beq :-
+    rts
+.segment "STARTUP"
 _wait_frame:
     lda #1
     sta present
@@ -1336,7 +1345,7 @@ _empty_spawn_bytes: .res 1
 wall_pair: .res 2
 wall_power: .res 1
 wall_first: .res 1
-.segment "CODE"
+.segment "KERNEL"
 ; Test both sides of the leading edge. Each wall cell holds four 4px parts.
 .export _shell_impact
 .import _shell_probe_x, _shell_probe_y
@@ -1614,7 +1623,7 @@ wall_row_low: .repeat 26,i
 wall_row_high: .repeat 26,i
     .byte >($2042+32*i)
 .endrepeat
-.segment "CODE"
+.segment "KERNEL"
 .import _projectile, _strike_tank, _contact_target
 .export _resolve_shots
 _resolve_shots:
