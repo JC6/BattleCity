@@ -17,6 +17,7 @@ case "$platform" in
         export PATH="$EMSDK/upstream/emscripten:$PATH"
         command -v emmake >/dev/null
         command -v embuilder >/dev/null
+        python3 -c 'from compression import zstd' || { echo "Web packaging requires Python 3.14 or newer" >&2; exit 1; }
         ;;
     android) : "${ANDROID_NDK_HOME:?Android NDK required}" "${SDL_INSTALL_ROOT:?Android SDL 3.4.12 installation required}" ;;
     *) echo "Expected web or android" >&2; exit 2 ;;
@@ -88,12 +89,17 @@ else
     cp "$repo/runtime/browser/audio.js" "$tree/src/osd/modules/sound/js_sound.js"
     # The upstream generated link project resolves absolute asset paths.
     embuilder build sdl3 sdl3_ttf
-    # GENie embeds cartridge and pre-JS paths in the generated link recipe.
+    # GENie embeds keyboard and pre-JS paths in the generated link recipe.
     # The upstream target does not track changes to those embedded files.
     rm -f "$tree/battlecity.html"
     emmake make -C "$tree" asmjs REGENIE=1 "${flags[@]}" \
-        "LDOPTS=-sGROWABLE_ARRAYBUFFERS=0 --pre-js $repo/runtime/browser/storage.js -lidbfs.js --embed-file $rom@/game.nes --embed-file $repo/runtime/browser/keyboard.cfg@/keyboard.cfg"
+        "LDOPTS=-sGROWABLE_ARRAYBUFFERS=0 --pre-js $repo/runtime/browser/storage.js -lidbfs.js --embed-file $repo/runtime/browser/keyboard.cfg@/keyboard.cfg"
+    # Use the same Zstandard source as MAME. The decoder needs no JS glue.
+    zstd="$tree/3rdparty/zstd"
+    emcc -Oz -I"$zstd/lib" "$zstd/build/single_file_libs/zstddeclib-in.c" --no-entry \
+        -sFILESYSTEM=0 -sMALLOC=emmalloc -sINITIAL_MEMORY=6MB -sSTACK_SIZE=256KB \
+        -Wl,--export=malloc,--export=ZSTD_decompress -o "$tree/decoder.wasm"
     python3 "$repo/tools/package-web-runtime.py" "$tree" "$rom" "$out/battlecity-web.zip"
-    rm -rf -- "$out/site/core" "$out/site/battlecity.wasm"
+    rm -rf -- "$out/site/core" "$out/site/battlecity.wasm" "$out/site/battlecity.js"
     python3 -m zipfile -e "$out/battlecity-web.zip" "$out/site"
 fi

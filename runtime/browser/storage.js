@@ -2,6 +2,8 @@
 let storageReady = false;
 Module.preRun = Module.preRun || [];
 Module.preRun.push(function () {
+    FS.writeFile('/game.nes', Module.cartridge);
+    Module.cartridge = null;
     addRunDependency('load-states');
     FS.mkdir('/local');
     FS.mount(IDBFS, {}, '/local');

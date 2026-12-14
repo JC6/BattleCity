@@ -1,6 +1,5 @@
 """Check the cartridge and its persistent-state identity in a deliverable."""
 import argparse
-import gzip
 import json
 import re
 import subprocess
@@ -10,23 +9,33 @@ from struct import unpack_from
 from zipfile import ZipFile
 
 
-def web_core(package, html):
+def web_core(package, html, contents):
+    from compression import zstd
+
     match = re.search(r'<script type="application/json" id="core-manifest">([^<]+)</script>', html)
     assert match, 'Web core manifest missing'
     core = json.loads(match[1])
-    assert core['partSize'] == 512 * 1024 and core['size'] > 0
-    names = [f'core/{digest}.bin' for digest in core['parts']]
-    assert set(names) == {name for name in package.namelist() if name.startswith('core/')}
-    assert not any(name.endswith('.wasm') for name in package.namelist()), 'Duplicate raw Web core'
-    compressed = bytearray()
-    for name, digest in zip(names, core['parts']):
-        part = package.read(name)
-        assert sha256(part).hexdigest() == digest, name
-        assert len(part) == min(core['partSize'], core['size'] - len(compressed)) and part, name
-        compressed.extend(part)
-    assert len(compressed) == core['size'], 'Incomplete compressed Web core'
-    wasm = gzip.decompress(compressed)
-    assert sha256(wasm).hexdigest() == core['sha256'], 'Reconstructed Web core differs from compiler output'
+    names = set()
+
+    def read(asset, suffix):
+        name = f"core/{asset['hash']}.{suffix}"
+        data = package.read(name)
+        assert len(data) == asset['size'] > 0 and sha256(data).hexdigest() == asset['hash'], name
+        names.add(name)
+        return data
+
+    assert read(core['cartridge'], 'nes') == contents, 'Web cartridge differs'
+    assert b'Module.cartridge' in read(core['script'], 'js')
+    assert read(core['decoder'], 'wasm').startswith(b'\x00asm')
+    assert package.read('offline.js') and package.read('licenses/zstd/LICENSE')
+    assert 'battlecity.js' not in package.namelist() and 'battlecity.wasm' not in package.namelist()
+    wasm = bytearray()
+    for part in core['parts']:
+        block = zstd.decompress(read(part, 'bin'))
+        assert len(block) == min(core['partSize'], core['size'] - len(wasm)) and block
+        wasm.extend(block)
+    assert names == {name for name in package.namelist() if name.startswith('core/')}
+    assert len(wasm) == core['size'] and sha256(wasm).hexdigest() == core['sha256'], 'Web core differs'
     return wasm
 
 
@@ -59,14 +68,14 @@ def verify(archive, cartridge):
                 assert kind == 3 and (header[4], machine) == (1, 40), f'{library} is not a 32-bit ARM shared library'
         else:
             html = package.read('index.html').decode()
-            assert identity in html, 'Web save identity differs'
+            assert '/local/states/' + identity in html, 'Web save identity differs'
             assert 'href="game_icon.png"' in html and package.read('game_icon.png') == icon.read_bytes()
             assert '<title>Battle City</title>' in html and '坦克大战' in html
             # Binaryen can omit zero-filled ranges from the module's data segments.
             # Read the initialized linear memory using the same WebAssembly semantics as the browser.
             subprocess.run(['node', str(Path(__file__).with_name('package-web.cjs')), str(cartridge)],
-                           input=web_core(package, html), check=True)
-    print(f'{archive.name} embeds {identity}')
+                           input=web_core(package, html, contents), check=True)
+    print(f'{archive.name} contains {identity}')
 
 
 if __name__ == '__main__':

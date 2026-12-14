@@ -1,10 +1,23 @@
 --- a/src/osd/modules/lib/osdobj_common.cpp
 +++ b/src/osd/modules/lib/osdobj_common.cpp
-@@ -243,9 +243,7 @@
+@@ -234,6 +234,7 @@
+ 	REGISTER_MODULE(m_mod_man, RENDERER_BGFX); // try BGFX before GDI on windows to get DirectX 10/11 acceleration
  #endif
+ 	REGISTER_MODULE(m_mod_man, RENDERER_GDI); // GDI ahead of OpenGL as there's a chance Windows has no OpenGL
++#if !defined(__EMSCRIPTEN__)
+ 	REGISTER_MODULE(m_mod_man, RENDERER_OPENGL);
+ #if !defined(OSD_WINDOWS) && !defined(SDLMAME_WIN32)
+ 	REGISTER_MODULE(m_mod_man, RENDERER_BGFX); // try BGFX after OpenGL on other operating systems for now
+@@ -241,11 +242,12 @@
+ #if defined(OSD_MAC)
+ 	REGISTER_MODULE(m_mod_man, RENDERER_MACSOFT);
+ #endif
++#endif
  #ifdef SDLMAME_SDL3
++#if !defined(__EMSCRIPTEN__)
  	REGISTER_MODULE(m_mod_man, RENDERER_SDL3ACCEL);
 -#if !defined(SDLMAME_EMSCRIPTEN)
++#endif
  	REGISTER_MODULE(m_mod_man, RENDERER_SDL3SOFT);
 -#endif
  #else
@@ -12,16 +25,27 @@
  #if !defined(SDLMAME_EMSCRIPTEN)
 --- a/scripts/genie.lua
 +++ b/scripts/genie.lua
-@@ -1147,10 +1147,9 @@
+@@ -1138,19 +1138,14 @@
+ 		"-s EXCEPTION_CATCHING_ALLOWED=\"['_ZN15running_machine17start_all_devicesEv','_ZN8chd_file11open_commonEb','_ZN8chd_file13read_metadataEjjRNSt3__212basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE','_ZN8chd_file13read_metadataEjjRNSt3__26vectorIhNS0_9allocatorIhEEEE','_ZNK19netlist_mame_device19base_validity_checkER16validity_checker']\"",
+ 		"--pre-js " .. _MAKE.esc(MAME_DIR) .. "src/osd/modules/sound/js_sound.js",
+ 		"--post-js " .. _MAKE.esc(MAME_DIR) .. "scripts/resources/emscripten/emscripten_post.js",
+-		"--embed-file " .. _MAKE.esc(MAME_DIR) .. "bgfx/chains@bgfx/chains",
+-		"--embed-file " .. _MAKE.esc(MAME_DIR) .. "bgfx/effects@bgfx/effects",
+-		"--embed-file " .. _MAKE.esc(MAME_DIR) .. "bgfx/shaders/essl@bgfx/shaders/essl",
+-		"--embed-file " .. _MAKE.esc(MAME_DIR) .. "artwork/bgfx@artwork/bgfx",
+-		"--embed-file " .. _MAKE.esc(MAME_DIR) .. "artwork/lut-default.png@artwork/lut-default.png",
+-		"--embed-file " .. _MAKE.esc(MAME_DIR) .. "artwork/slot-mask.png@artwork/slot-mask.png",
  	}
  	if _OPTIONS["OPTIMIZE"]~=nil then
  		if _OPTIONS["OPTIMIZE"]=="3" then
 -			-- emcc's link-time -O3 is very slow, max out at -O2 for now
 -			-- we should still be getting the benefit of -O3 on the individual object files
-+			-- Keep the diagnostic JS glue readable and the native objects optimized.
++			-- Remove relocation padding without renaming the JS globals used
++			-- by the launch page and the release build's integration tests.
  			linkoptions {
 -				"-O2",
 +				"-O1",
++				"-Wl,--strip-debug,--compress-relocations",
  			}
  		else
  			linkoptions {
