@@ -3,6 +3,7 @@ import argparse
 import json
 import re
 import subprocess
+from base64 import b64encode
 from hashlib import sha256
 from pathlib import Path
 from struct import unpack_from
@@ -69,7 +70,11 @@ def verify(archive, cartridge):
         else:
             html = package.read('index.html').decode()
             assert '/local/states/' + identity in html, 'Web save identity differs'
-            assert 'href="game_icon.png"' in html and package.read('game_icon.png') == icon.read_bytes()
+            title = Path(__file__).resolve().parents[2] / 'runtime/browser/title.png'
+            for attr, png in (('href', icon), ('src', title)):
+                data = b64encode(png.read_bytes()).decode('ascii')
+                assert f'{attr}="data:image/png;base64,{data}"' in html
+                assert png.name not in package.namelist()
             assert '<title>Battle City</title>' in html and '坦克大战' in html
             # Binaryen can omit zero-filled ranges from the module's data segments.
             # Read the initialized linear memory using the same WebAssembly semantics as the browser.

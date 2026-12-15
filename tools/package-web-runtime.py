@@ -1,6 +1,7 @@
 """Package the compiled Web runtime and its matching cartridge identity for static hosting."""
 import argparse
 import json
+from base64 import b64encode
 from compression import zstd
 from hashlib import sha256
 from pathlib import Path
@@ -25,6 +26,9 @@ def build(tree, cartridge, output):
         parts = [asset(zstd.compress(wasm[start:start+part_size], level=18), 'bin')
                  for start in range(0, len(wasm), part_size)]
         shell = (browser / 'index.html').read_bytes()
+        for token, png in ((b'@TITLE_PNG@', browser / 'title.png'),
+                           (b'@ICON_PNG@', images / 'drawable-xhdpi/game_icon.png')):
+            shell = shell.replace(token, b'data:image/png;base64,' + b64encode(png.read_bytes()))
         manifest = dict(shell=sha256(shell).hexdigest(), parts=parts, partSize=part_size,
                         size=len(wasm), sha256=sha256(wasm).hexdigest(),
                         decoder=asset((tree / 'decoder.wasm').read_bytes(), 'wasm'),
@@ -33,7 +37,7 @@ def build(tree, cartridge, output):
         html = shell.decode().replace('@CORE_MANIFEST@', json.dumps(manifest, separators=(',', ':')))
         html = html.replace('@CARTRIDGE_SHA256@', manifest['cartridge']['hash'])
         archive.writestr('index.html', html)
-        for file in (browser / 'offline.js', browser / 'title.png', images / 'drawable-xhdpi/game_icon.png',
+        for file in (browser / 'offline.js',
                      *(images / f'drawable-nodpi/battle_{name}.jpg' for name in ('surround', 'stars', 'symbols'))):
             archive.write(file, file.name)
         for license in (repo / 'LICENSE', repo / 'runtime/cartridge/NOTICE', repo / 'runtime/Menu-Font-LICENSE.txt'):

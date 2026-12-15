@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="game_icon.png" type="image/png"><title>Battle City</title><style>
+<link rel="icon" href="@ICON_PNG@" type="image/png"><title>Battle City</title><style>
 html,body{height:100%;margin:0;background:#000;color:white}main{height:100%;display:grid;place-items:center;background:#171613 url("battle_surround.jpg") center/100% 100% no-repeat}
 main[data-wallpaper="1"]{background-image:url("battle_stars.jpg")}main[data-wallpaper="2"]{background-image:url("battle_symbols.jpg")}main[data-wallpaper="3"]{background:#000}
 #display{width:min(100vw,110.667vh);aspect-ratio:4/3;overflow:hidden;position:relative;background:#000}
@@ -11,7 +11,7 @@ main[data-wallpaper="1"]{background-image:url("battle_stars.jpg")}main[data-wall
 #display[data-menu="1"] canvas{transform:none}
 canvas{position:absolute;inset:0;width:100%;height:100%;transform:scaleY(1.07142857);outline:0;image-rendering:pixelated}
 #title{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
-</style><main><div id="display"><canvas width="320" height="240" hidden id="canvas" tabindex="0"></canvas><img id="title" alt="Battle City" src="title.png"></div></main>
+</style><main><div id="display"><canvas width="320" height="240" hidden id="canvas" tabindex="0"></canvas><img id="title" alt="Battle City" src="@TITLE_PNG@"></div></main>
 <script type="application/json" id="core-manifest">@CORE_MANIFEST@</script>
 <script>
 if (/^zh(?:-|$)/i.test(navigator.language)) document.title = "坦克大战";
@@ -30,6 +30,8 @@ function ready() {
     }
     document.getElementById("title").hidden = true;
     startup = "running";
+    if (navigator.onLine)
+      setTimeout(() => checkUpdate().catch(error => console.warn("Update deferred", error)), 0);
   }
   requestAnimationFrame(showFrame);
 }
@@ -142,11 +144,13 @@ const core = JSON.parse(manifest);
 function asset({hash, size}, extension) {
   return {hash, size, url: `core/${hash}.${extension}`, bytes: null, attempts: 0};
 }
-const decoder = asset(core.decoder, "wasm");
-const parts = core.parts.map(part => asset(part, "bin"));
-const cartridge = asset(core.cartridge, "nes");
-const engine = asset(core.script, "js");
-const files = [decoder, ...parts, cartridge, engine];
+function releaseFiles(data) {
+  return [asset(data.decoder, "wasm"), ...data.parts.map(part => asset(part, "bin")),
+          asset(data.cartridge, "nes"), asset(data.script, "js")];
+}
+const files = releaseFiles(core);
+const decoder = files[0], cartridge = files.at(-2), engine = files.at(-1);
+const parts = files.slice(1, -2);
 
 // Compile each verified prefix while the remainder is still on the wire.
 let stream, nextPart = 0;
@@ -201,37 +205,75 @@ async function valid(file, bytes) {
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") === file.hash;
 }
-async function fetchBytes(file) {
+// Only the opaque .bin files have a one-to-one mapping between the HTTP
+// representation and the bytes delivered by fetch. JS/Wasm can be gzip encoded.
+async function fetchBytes(file, cache) {
+  const partial = file.url.endsWith(".bin") ? file.url + "?partial" : null;
+  const bytes = new Uint8Array(file.size);
+  if (partial && cache && !file.attempts) {
+    try {
+      const saved = await cache.match(partial);
+      if (saved) file.prefix = new Uint8Array(await saved.arrayBuffer());
+    } catch {} // A failed partial read still allows a full GET.
+  }
+  let received = 0;
+  if (file.prefix && file.prefix.length < file.size) {
+    bytes.set(file.prefix);
+    received = file.prefix.length;
+  }
   const controller = new AbortController();
+  const retrying = file.attempts++ > 0;
+  const timeout = retrying ? 40000 : 20000;
   let timer;
   function resetTimeout() {
     clearTimeout(timer);
-    timer = setTimeout(() => controller.abort(), 20000);
+    timer = setTimeout(() => controller.abort(new DOMException("Download stalled", "TimeoutError")), timeout);
   }
   resetTimeout();
   try {
     const response = await fetch(file.url, {
-      signal: controller.signal, cache: file.attempts++ ? "reload" : "force-cache"
+      signal: controller.signal, cache: retrying || received ? "reload" : "default",
+      headers: received ? {Range: "bytes=" + received + "-"} : {}
     });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (response.status === 206) {
+      const range = `bytes ${received}-${file.size - 1}/${file.size}`;
+      if (!received || response.headers.get("Content-Range") !== range || response.headers.has("Content-Encoding")) {
+        received = 0;
+        throw new Error("Invalid partial response");
+      }
+    } else if (response.status === 200) {
+      received = 0; // The server ignored Range. Replace the entire prefix.
+    } else {
+      if (response.status === 416) received = 0;
+      throw new Error(`HTTP ${response.status}`);
+    }
     const reader = response.body.getReader();
-    const bytes = new Uint8Array(file.size);
-    let received = 0;
     for (;;) {
       const {done, value} = await reader.read();
       if (done) break;
       if (!value.length) continue;
       resetTimeout();
+      if (received + value.length > file.size) {
+        received = 0;
+        throw new Error("Oversized response");
+      }
       bytes.set(value, received);
       received += value.length;
     }
     if (received !== file.size || !await valid(file, bytes)) throw new Error("Invalid download");
     return bytes;
   } catch (error) {
+    if (controller.signal.aborted) throw controller.signal.reason;
     controller.abort();
     throw error;
   } finally {
     clearTimeout(timer);
+    if (partial) {
+      const hadPrefix = !!file.prefix;
+      file.prefix = received && received < file.size ? bytes.subarray(0, received) : null;
+      if (cache && file.prefix) await cache.put(partial, new Response(file.prefix)).catch(() => {});
+      else if (cache && hadPrefix) await cache.delete(partial).catch(() => {});
+    }
   }
 }
 async function loadFile(file) {
@@ -246,56 +288,102 @@ async function loadFile(file) {
       }
     } catch {} // Try HTTP even if this cache entry is unreadable.
   }
-  const bytes = await fetchBytes(file);
+  const bytes = await fetchBytes(file, cache);
   if (cache) await cache.put(file.url, new Response(bytes)).catch(() => {});
   return bytes;
 }
 
-// Keep the last complete release playable while an update is downloading.
+// Publish the launcher last. A quota failure or interrupted upgrade must
+// never replace the last complete release with a partially downloaded one.
+const index = new URL("index.html", location.href);
+const launcher = index.href + "?offline";
+async function publish(cache, page, assets) {
+  const stored = new Set((await cache.keys()).map(request => request.url));
+  if (!assets.every(f => stored.has(new URL(f.url, index).href))) return;
+  const surround = new Request("battle_surround.jpg", {cache: "force-cache"});
+  if (!await cache.match(surround)) await cache.add(surround);
+  await cache.put(launcher, page);
+}
 async function keepOffline() {
   const cache = await cacheReady;
   if (!cache || !("serviceWorker" in navigator)) return;
-  const index = new URL("index.html", location.href);
-  const saved = await cache.match(index);
-  if (!saved || !(await saved.text()).includes(manifest)) {
-    if (!(await Promise.all(files.map(f => cache.match(f.url)))).every(Boolean)) return;
+  if (!await cache.match(launcher)) {
     const page = await fetch(location.href, {cache: "force-cache"});
     if (!page.ok || !(await page.clone().text()).includes(manifest)) return;
-    await cache.addAll(["title.png", "game_icon.png", "battle_surround.jpg"]
-      .map(name => new Request(name, {cache: "force-cache"})));
-    await cache.put(index, page);
-    const prefix = new URL("core/", index).href;
-    const current = new Set(files.map(f => new URL(f.url, index).href));
-    for (const request of await cache.keys()) {
-      if (request.url.startsWith(prefix) && !current.has(request.url)) await cache.delete(request);
-    }
+    await publish(cache, page, files);
   }
   if (!navigator.serviceWorker.controller) await navigator.serviceWorker.register("offline.js");
+}
+
+async function checkUpdate() {
+  const cache = await cacheReady;
+  if (!cache || !navigator.serviceWorker?.controller) return;
+  // Two open tabs must not prune each other's staged release.
+  if (navigator.locks) return navigator.locks.request(cacheName, {ifAvailable: true},
+    lock => lock && updateCache(cache));
+  return updateCache(cache);
+}
+async function updateCache(cache) {
+  const saved = await cache.match(launcher);
+  if (!saved || !(await saved.text()).includes(manifest)) return;
+  const page = await fetch(index, {cache: "no-cache"});
+  if (!page.ok || page.redirected) return;
+  const html = await page.clone().text();
+  const next = html.match(/<script type="application\/json" id="core-manifest">([^<]+)</)?.[1];
+  if (!next) return;
+  if (next !== manifest) {
+    const update = releaseFiles(JSON.parse(next));
+    // Only one background download at a time during live gameplay.
+    for (const file of update) await loadFile(file);
+    await publish(cache, page, update);
+    return;
+  }
+  // Reclaim old files on a subsequent launch, after the new core has booted.
+  const prefix = new URL("core/", index).href;
+  const current = new Set(files.map(f => new URL(f.url, index).href));
+  for (const request of await cache.keys()) {
+    if (request.url.startsWith(prefix) && !request.url.endsWith("?partial") && !current.has(request.url))
+      await cache.delete(request);
+  }
 }
 
 let downloads;
 function downloadCore() {
   if (downloads) return downloads;
   const pending = files.filter(file => !file.bytes);
-  async function worker() {
-    while (pending.length) {
-      const file = pending.shift();
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try { file.bytes = await loadFile(file); break; }
-        catch (error) { console.warn("Game download", file.hash, error); }
+  const active = new Set();
+  let limit = 3, successes = 0;
+  async function download(file) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        file.bytes = await loadFile(file);
+        if (++successes >= 2 && limit < 3) { limit++; successes = 0; }
+        break;
+      } catch (error) {
+        if (error.name === "TimeoutError") { limit = Math.max(1, limit - 1); successes = 0; }
+        console.warn("Game download", file.hash, error);
       }
-      if (file === decoder && file.bytes) decode = await makeDecoder(file.bytes);
-      compileAvailable();
     }
+    if (file === decoder && file.bytes) decode = await makeDecoder(file.bytes);
+    compileAvailable();
   }
-  downloads = Promise.all(Array.from({length: Math.min(3, pending.length)}, worker)).then(() => {
+  async function run() {
+    while (pending.length || active.size) {
+      while (pending.length && active.size < limit) {
+        const task = download(pending.shift()).finally(() => active.delete(task));
+        active.add(task);
+      }
+      await Promise.race(active);
+    }
     if (!files.every(file => file.bytes)) {
       downloads = null;
       return false;
     }
+    await compiled;
     keepOffline().catch(error => console.warn("Offline cache unavailable", error));
     return true;
-  });
+  }
+  downloads = run();
   return downloads;
 }
 downloadCore().catch(Module.onAbort);

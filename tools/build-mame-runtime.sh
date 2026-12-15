@@ -101,5 +101,6 @@ else
         -Wl,--export=malloc,--export=ZSTD_decompress -o "$tree/decoder.wasm"
     python3 "$repo/tools/package-web-runtime.py" "$tree" "$rom" "$out/battlecity-web.zip"
     rm -rf -- "$out/site/core" "$out/site/battlecity.wasm" "$out/site/battlecity.js"
+    rm -f -- "$out/site/title.png" "$out/site/game_icon.png"
     python3 -m zipfile -e "$out/battlecity-web.zip" "$out/site"
 fi
