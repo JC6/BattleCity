@@ -4,15 +4,6 @@ const path = require('node:path');
 const {createRequire} = require('node:module');
 const engines = createRequire(path.resolve(__dirname, '../../web/package.json'))('@playwright/test');
 const [url, engine, cadence = 'native', duration = '30', repeats = '3'] = process.argv.slice(2);
-const inputs = require('node:fs').readFileSync(path.join(__dirname,'clock-input.lua'),'utf8');
-const observer = inputs + `\nlocal m=manager.machine
-local tick=0
-clock_observer=emu.add_machine_frame_notifier(function()
-    tick=tick+1
-    if tick%6~=0 then return end
-    print(string.format("CLOCK %.8f %d",m.time:as_double(),m.screens[":screen"]:frame_number()))
-end)`;
-
 async function checkMenuViewport(page, scale) {
     async function toggleMenu(visible) {
         await page.keyboard.down('Escape');
@@ -23,8 +14,7 @@ async function checkMenuViewport(page, scale) {
         }
     }
     async function waitForSurface(width, height) {
-        await page.waitForFunction(([w,h]) => Module.SDL3.image.width === w && Module.SDL3.image.height === h &&
-            Module.canvas.width === w && Module.canvas.height === h, [width,height]);
+        await page.waitForFunction(([w,h]) => game.canvas.width === w && game.canvas.height === h, [width,height]);
     }
     await toggleMenu(true);
     await waitForSurface(1920,1080);
@@ -55,7 +45,7 @@ async function measure() {
         page.on('console', m => { if (m.type() === 'error') console.error(m.text()); });
         await page.goto(url);
         await page.evaluate(require('./browser-presentation.cjs'));
-        await page.evaluate(({observer, cadence}) => {
+        await page.evaluate(async cadence => {
             if (cadence !== 'native') {
                 const period = 1000 / Number(cadence);
                 const origin = performance.now();
@@ -78,27 +68,30 @@ async function measure() {
                 try { return callback(timestamp); }
                 finally { window.clockCallbacks.push([begin/1000, gap, performance.now()-begin]); }
             });
-            Module.arguments.push('-autoboot_delay','0','-autoboot_script','/clock.lua');
-            Module.preRun = [() => FS.writeFile('/clock.lua', observer)];
-            let sink, pcm = 0, dropped = 0;
-            Object.defineProperty(window, 'jsmame_stream_sink_update', {
-                set(fn) { sink = fn; },
-                get() { return (address, frames) => {
-                    pcm += frames;
-                    const before = playingAudio.size;
-                    sink(address, frames);
-                    if (frames && playingAudio.size === before) dropped += frames;
-                }; }
-            });
-            Module.print = line => {
-                if (!String(line).startsWith('CLOCK ')) { if (/error/i.test(line)) console.error(line); return; }
-                const [,emu,frame] = line.split(' ');
-                const context = Module.gameAudioContext;
-                window.clockSample = {wall: performance.now()/1000, emu: Number(emu), frame: Number(frame),
-                    pcm, dropped, rate: context.sampleRate, context: context.state,
-                    underruns: context.playbackStats?.underrunEvents ?? null};
+            const {Game, CPU_HZ} = await pending;
+            const step = Game.prototype.step;
+            let pcm = 0, dropped = 0;
+            Game.prototype.step = function() {
+                const {machine, sound} = this;
+                if (!machine.frame) {
+                    const schedule = sound.schedule.bind(sound);
+                    sound.schedule = () => {
+                        pcm += sound.count;
+                        const before = sound.playing.size;
+                        schedule();
+                        if (sound.playing.size === before) dropped += sound.count;
+                    };
+                }
+                // Same two Start pulses as the TV's clock-input.lua.
+                const tick = machine.frame;
+                if ((tick >= 330 && tick < 335) || (tick >= 420 && tick < 425)) this.pressed[0] |= 8;
+                step.call(this);
+                const context = sound.context;
+                window.clockSample = {wall: performance.now()/1000, emu: machine.nes.cpu.cycles/CPU_HZ,
+                    frame:machine.frame, pcm:pcm+sound.count, dropped, rate:context.sampleRate, context:context.state,
+                    underruns:context.playbackStats?.underrunEvents ?? null};
             };
-        }, {observer, cadence});
+        }, cadence);
         await page.keyboard.press('Enter');
         await page.waitForFunction(() => window.clockSample?.emu >= 9, null, {timeout:90000});
         let start = await page.evaluate(() => clockSample);
@@ -166,7 +159,7 @@ async function measure() {
                 delete document.hidden;
                 document.dispatchEvent(new Event('visibilitychange'));
             });
-            if (await page.evaluate(() => Module.hostHold)) {
+            if (await page.evaluate(() => game.hostHold)) {
                 await page.waitForTimeout(300);
                 assert.equal(await page.evaluate(() => clockSample.emu), hidden);
                 await page.keyboard.press('Enter');

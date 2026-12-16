@@ -41,6 +41,24 @@ class EndingParityTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, f'{route} event 3, {label}'):
                     verify(self.root, self.root)
 
+    def test_web_clock(self):
+        route = 'neutral'
+        original = self.traces[route]
+        for cycles, message in [(128, None), (129, 'emu_s'), (7, 'interval')]:
+            events = [row[:] for row in original]
+            for row in events:
+                if cycles == 7 and not row[2].startswith('apu-'):
+                    continue
+                row[1] = f'{float(row[1]) + cycles * 11 / 19687500:.8f}'
+                if cycles == 7:
+                    break
+            self.write_trace('web', route, events)
+            if message:
+                with self.assertRaisesRegex(ValueError, message):
+                    verify(self.root, self.root)
+            else:
+                verify(self.root, self.root)
+
     def test_deleted_event(self):
         events = self.traces['neutral']
         self.write_trace('tv', 'neutral', events[:-1])

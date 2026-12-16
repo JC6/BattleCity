@@ -2,7 +2,7 @@
 import argparse
 import json
 import re
-import subprocess
+import gzip
 from base64 import b64encode
 from hashlib import sha256
 from pathlib import Path
@@ -11,33 +11,24 @@ from zipfile import ZipFile
 
 
 def web_core(package, html, contents):
-    from compression import zstd
-
-    match = re.search(r'<script type="application/json" id="core-manifest">([^<]+)</script>', html)
-    assert match, 'Web core manifest missing'
-    core = json.loads(match[1])
-    names = set()
-
-    def read(asset, suffix):
-        name = f"core/{asset['hash']}.{suffix}"
-        data = package.read(name)
-        assert len(data) == asset['size'] > 0 and sha256(data).hexdigest() == asset['hash'], name
-        names.add(name)
-        return data
-
-    assert read(core['cartridge'], 'nes') == contents, 'Web cartridge differs'
-    assert b'Module.cartridge' in read(core['script'], 'js')
-    assert read(core['decoder'], 'wasm').startswith(b'\x00asm')
-    assert package.read('offline.js') and package.read('licenses/zstd/LICENSE')
-    assert 'battlecity.js' not in package.namelist() and 'battlecity.wasm' not in package.namelist()
-    wasm = bytearray()
-    for part in core['parts']:
-        block = zstd.decompress(read(part, 'bin'))
-        assert len(block) == min(core['partSize'], core['size'] - len(wasm)) and block
-        wasm.extend(block)
-    assert names == {name for name in package.namelist() if name.startswith('core/')}
-    assert len(wasm) == core['size'] and sha256(wasm).hexdigest() == core['sha256'], 'Web core differs'
-    return wasm
+    identity = re.search(r'const digest = "([a-f0-9]{64})"', html)[1]
+    name = f'core/{identity}.js'
+    assert [entry for entry in package.namelist() if entry.startswith('core/')] == [name]
+    bundle = package.read(name)
+    assert sha256(bundle).hexdigest() == identity
+    assets = json.loads(re.search(r'^const assets = (.+);$', bundle.decode(), re.M)[1])
+    assert assets['rom'] == b64encode(contents).decode(), 'Web cartridge differs'
+    assert assets['identity'] == sha256(contents).hexdigest(), 'Web save identity differs'
+    assert package.read('licenses/jsnes/LICENSE')
+    worker = package.read('offline.js').decode()
+    for key in (name, 'index.html', 'battle_surround.jpg'):
+        assert sha256(package.read(key)).hexdigest() in worker, key
+    initial = [package.read(key) for key in (name, 'index.html', 'offline.js')]
+    jpg = len(package.read('battle_surround.jpg'))
+    raw = jpg + sum(map(len, initial))
+    wire = jpg + sum(len(gzip.compress(data, 6)) for data in initial)
+    assert raw < 1_000_000, raw
+    print(f'Initial resources {raw} bytes, gzip estimate {wire} bytes')
 
 
 def verify(archive, cartridge):
@@ -69,17 +60,13 @@ def verify(archive, cartridge):
                 assert kind == 3 and (header[4], machine) == (1, 40), f'{library} is not a 32-bit ARM shared library'
         else:
             html = package.read('index.html').decode()
-            assert '/local/states/' + identity in html, 'Web save identity differs'
             title = Path(__file__).resolve().parents[2] / 'runtime/browser/title.png'
             for attr, png in (('href', icon), ('src', title)):
                 data = b64encode(png.read_bytes()).decode('ascii')
                 assert f'{attr}="data:image/png;base64,{data}"' in html
                 assert png.name not in package.namelist()
             assert '<title>Battle City</title>' in html and '坦克大战' in html
-            # Binaryen can omit zero-filled ranges from the module's data segments.
-            # Read the initialized linear memory using the same WebAssembly semantics as the browser.
-            subprocess.run(['node', str(Path(__file__).with_name('package-web.cjs')), str(cartridge)],
-                           input=web_core(package, html, contents), check=True)
+            web_core(package, html, contents)
     print(f'{archive.name} contains {identity}')
 
 

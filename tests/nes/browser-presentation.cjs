@@ -7,7 +7,7 @@ function observePresentation() {
     const draw = CanvasRenderingContext2D.prototype.putImageData;
     CanvasRenderingContext2D.prototype.putImageData = function (image, ...args) {
         const result = draw.call(this, image, ...args);
-        if (this.canvas === Module.canvas) {
+        if (this.canvas === game?.canvas) {
             const now = performance.now();
             // Multiple blits in one display refresh produce one visible picture.
             const paint = document.timeline.currentTime ?? now;
@@ -21,7 +21,7 @@ function observePresentation() {
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function (when, ...args) {
         const result = start.call(this, when, ...args);
-        if (this.context === Module.gameAudioContext && this.buffer) {
+        if (this.context === game?.sound.context && this.buffer) {
             blocks.push([performance.now() / 1000, Math.abs(when - (audioEnd ?? when)),
                 when - this.context.currentTime, this.buffer.duration]);
             audioEnd = when + this.buffer.duration / this.playbackRate.value;

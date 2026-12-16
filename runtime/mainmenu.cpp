@@ -14,14 +14,7 @@
 #include <chrono>
 #include <ctime>
 #include <sys/stat.h>
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#include <emscripten/html5.h>
-struct SDL_Window;
-extern "C" SDL_Window *SDL_GetKeyboardFocus();
-extern "C" bool SDL_GetWindowSize(SDL_Window *,int *,int *);
-extern "C" bool SDL_SetWindowSize(SDL_Window *,int,int);
-#elif defined(__ANDROID__)
+#ifdef __ANDROID__
 #include <jni.h>
 extern "C" void *SDL_GetAndroidJNIEnv();
 extern "C" void *SDL_GetAndroidActivity();
@@ -61,33 +54,8 @@ void battlecity_present(running_machine &machine, bool visible)
         machine.resume();
         paused_by_host=false;
     }
-#elif defined(__EMSCRIPTEN__)
-    EM_ASM({ Module.activePlayers=$0; }, players);
 #endif
     static bool previous=false;
-#ifdef __EMSCRIPTEN__
-    if (!visible && !previous) return;
-    if (previous!=visible) {
-        EM_ASM({
-            if ($0) Module.clearGameAudio();
-            document.getElementById("display").dataset.menu = String($0);
-        }, int(visible));
-    }
-    auto *window=SDL_GetKeyboardFocus();
-    if (!window) return;
-    int width=320, height=240;
-    if (visible) {
-        double css_width, css_height;
-        if (emscripten_get_element_css_size("#display",&css_width,&css_height)!=EMSCRIPTEN_RESULT_SUCCESS) return;
-        double const scale=emscripten_get_device_pixel_ratio();
-        width=std::max(1L,std::lround(css_width*scale));
-        height=std::max(1L,std::lround(css_height*scale));
-    }
-    int current_width, current_height;
-    if (!SDL_GetWindowSize(window,&current_width,&current_height)) return;
-    if ((width!=current_width || height!=current_height) && !SDL_SetWindowSize(window,width,height)) return;
-    previous=visible;
-#else
     if (previous==visible) return;
     previous=visible;
 #ifdef __ANDROID__
@@ -100,7 +68,6 @@ void battlecity_present(running_machine &machine, bool visible)
     env->DeleteLocalRef(type);
     env->DeleteLocalRef(activity);
 #endif
-#endif
 }
 
 // The SDL software renderer and the menu share two presentation flags.
@@ -110,9 +77,7 @@ int battlecity_picture(int requested)
     static std::atomic<int> active{-1};
     int value=active.load(std::memory_order_relaxed);
     if (requested<0 && value>=0) return value;
-#ifdef __EMSCRIPTEN__
-    value=EM_ASM_INT({ return Module.pictureMode($0); }, requested);
-#elif defined(__ANDROID__)
+#ifdef __ANDROID__
     auto *env=static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
     auto activity=static_cast<jobject>(SDL_GetAndroidActivity());
     if (!activity) return 0;
@@ -344,9 +309,6 @@ public:
             return;
         }
         card.locked=!card.locked;
-#ifdef __EMSCRIPTEN__
-        EM_ASM({ Module.persistGameState(); });
-#endif
     }
     void draw(mame_ui_manager &ui, render_target &target, int selected) const
     {
@@ -406,9 +368,7 @@ namespace {
 
 int preference(bool wallpaper, int requested)
 {
-#ifdef __EMSCRIPTEN__
-    return EM_ASM_INT({ return $0 ? Module.wallpaperMode($1) : Module.screenMode($1); }, int(wallpaper), requested);
-#elif defined(__ANDROID__)
+#ifdef __ANDROID__
     auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
     auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
     if (!activity) return 0;

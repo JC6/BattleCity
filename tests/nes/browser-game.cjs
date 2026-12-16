@@ -9,94 +9,54 @@ const url = process.argv[2];
 const labels = readFileSync(process.argv[3] || 'build/mame-runtime/web/game.lbl', 'utf8');
 const addresses = Object.fromEntries([...labels.matchAll(/^al ([\da-f]+) \._(\w+)$/gmi)]
     .map(([, address, name]) => [name, parseInt(address, 16)]));
-const fields = [['mode'], ['selection'], ['stage'], ['players'], ['frame'], ['tanks',1],
-    ['tanks',14], ['cursor_x'], ['design'], ['board'], ['shots',3], ['shots',7], ['tanks',11],['title_scroll'],['battle_ticks',1],['custom']];
-const reads = fields.map(([name, offset = 0]) => {
-    assert.ok(Number.isInteger(addresses[name]), name);
-    if (name === 'design' || name === 'board') {
-        // Read the cell the real keyboard cursor selected, including directional repeat.
-        return `ram:read_u8(${addresses[name]} + ram:read_u8(${addresses.cursor_y}) * 13 + ram:read_u8(${addresses.cursor_x}))`;
-    }
-    return 'ram:read_u8(' + (addresses[name] + offset) + ')';
-});
-const menuKeys = ['Escape', 'Home', 'End', 'ArrowUp', 'ArrowDown', 'Enter', 'r', 'ArrowLeft', 'ArrowRight', 'Delete', 'Backspace'];
-const menuCodes = ['ESC', 'HOME', 'END', 'UP', 'DOWN', 'ENTER', 'R', 'LEFT', 'RIGHT', 'DEL', 'BACKSPACE'];
-const rewindObserver = readFileSync(path.join(__dirname, 'rewind-state.lua'), 'utf8');
-const observer = `local function checkpoint_report(kind,time,matched)
-    local y = manager.machine.devices[":maincpu"].spaces.program:read_u8(${addresses.tanks + 1})
-    print(string.format("CHECKPOINT %s %.8f %d %d",kind,time,matched,y))
-end
-${rewindObserver}
-local ram=manager.machine.devices[":maincpu"].spaces.program
-game_observer=emu.add_machine_frame_notifier(function()
-    print("GAME_STATE "..table.concat({${reads.join(',')}},","))
-end)
-local input=manager.machine.input
-local io=manager.machine.ioport
-local selectType=io:token_to_input_type("UI_SELECT")
-local codes={${menuCodes.map(key => "input:code_from_token('KEYCODE_" + key + "')").join(',')}}
-emu.register_frame_done(function()
-    local mask=0
-    for i,code in ipairs(codes) do
-        if input:code_pressed(code) then mask=mask | (1<<(i-1)) end
-    end
-    print("INPUT_FRAME "..(manager.ui.menu_active and "1 " or "0 ")..mask.." "..(io:type_pressed(selectType) and 1 or 0))
-end)`;
-
 async function start(page, entry = url) {
     await page.goto(entry);
-    await page.evaluate(script => {
-        // Read MAME's selected row from the rendered highlight. SDL reports
-        // raw key state before the paused UI has necessarily acted on it.
-        const strip = document.createElement('canvas');
-        strip.width = 120; strip.height = 160;
-        const ctx = strip.getContext('2d', {willReadFrequently: true});
-        window.selectedMenuRow = () => {
-            if (!window.menuActive) return -1;
-            const screen = document.querySelector('canvas');
-            ctx.drawImage(screen, screen.width * .4, screen.height * .35,
-                screen.width * .2, screen.height * .3, 0, 0, strip.width, strip.height);
-            const pixels = ctx.getImageData(0, 0, strip.width, strip.height).data;
-            for (let y = 0; y < strip.height; y++) {
-                let highlighted = 0;
-                for (let x = 0; x < strip.width; x++) {
-                    const i = 4 * (y * strip.width + x);
-                    if (pixels[i] > 75 && Math.abs(pixels[i] - pixels[i+1]) < 12 && pixels[i+2] < 35)
-                        highlighted++;
-                }
-                if (highlighted > strip.width / 2) return y;
-            }
-            return -1;
-        };
-        Module.arguments.push('-autoboot_delay','0','-autoboot_script','/observe.lua');
-        Module.preRun = [() => FS.writeFile('/observe.lua', script)];
-        Module.print = message => {
-            if (String(message).startsWith('CHECKPOINT ')) {
-                const [,kind,stamp,match,y] = message.split(' ');
-                (window.checkpoints ||= []).push({kind, stamp:Number(stamp), match:Number(match), y:Number(y)});
-                return;
-            }
-            if (String(message).startsWith('INPUT_FRAME ')) {
-                const [, active, keys, select] = message.split(' ');
-                window.uiSelectPressed = select === '1';
-                window.menuActive = active === '1';
-                window.menuKeysHeld = Number(keys);
-                window.presentationFrame = (window.presentationFrame || 0) + 1;
-                if (window.menuSample) window.menuSample();
-                return;
-            }
-            if (!String(message).startsWith('GAME_STATE ')) return;
-            const [mode, selection, stage, players, frame, y1, y2, cursor, design, board, shot1, shot2, shield, titleScroll, idleTimer, custom] =
-                message.slice(11).split(',').map(Number);
-            window.gameState = {mode, selection, stage, players, frame, y1, y2, cursor, design, board, shot1, shot2, shield, titleScroll, idleTimer, custom};
+    await page.evaluate(async a => {
+        const {Game} = await pending;
+        window.checkpoints = [];
+        window.storageWrites = 0;
+        Object.defineProperty(window, 'menuActive', {get: () => !!game?.menu.page});
+        Object.defineProperty(window, 'gameState', {get() {
+            if (!game) return;
+            const m = game.machine.nes.cpu.mem;
+            const cell = m[a.cursor_y] * 13 + m[a.cursor_x];
+            return {
+                mode:m[a.mode], selection:m[a.selection], stage:m[a.stage], players:m[a.players],
+                frame:m[a.frame], y1:m[a.tanks+1], y2:m[a.tanks+14], cursor:m[a.cursor_x],
+                design:m[a.design+cell], board:m[a.board+cell], shot1:m[a.shots+3], shot2:m[a.shots+7],
+                shield:m[a.tanks+11], titleScroll:m[a.title_scroll], idleTimer:m[a.battle_ticks+1],
+                custom:m[a.custom]
+            };
+        }});
+        const step = Game.prototype.step, restore = Game.prototype.restore;
+        Game.prototype.step = function() {
+            const before = this.history.at(-1);
+            step.call(this);
+            const current = this.history.at(-1);
+            if (current !== before) checkpoints.push({kind:'save', stamp:current.frame, y:gameState.y1});
             window.recordMovement?.();
-            if (window.observePress) window.observePress();
+            window.observePress?.();
         };
-    }, observer);
+        Game.prototype.restore = function(saved) {
+            restore.call(this,saved);
+            const mem = this.machine.nes.cpu.mem;
+            const expected = saved.state.cpu.mem;
+            const match = Number(mem.subarray(0,2048).every((v,i) => v === expected[i]));
+            checkpoints.push({kind:'load',stamp:saved.frame,match,y:gameState.y1});
+        };
+    }, addresses);
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => window.gameState?.mode === 0 && gameState.idleTimer > 0 && gameState.titleScroll === 0, null, {timeout: 120000});
-    await page.evaluate(require('./browser-storage.cjs'));
-    // The emulator can start writing RAM before the first frame reaches SDL.
+    await page.evaluate(async () => {
+        const slots = game.slots;
+        await slots.ready;
+        const write = slots.write.bind(slots);
+        slots.write = async (...args) => {
+            const ok = await write(...args);
+            if (ok) window.storageWrites++;
+            return ok;
+        };
+    });
     await page.waitForFunction(() => {
         const sample = document.createElement('canvas');
         sample.width = 80; sample.height = 60;
@@ -133,7 +93,7 @@ async function checkShooterPreview(page, mode) {
         const sample=document.createElement('canvas');
         sample.width=1280; sample.height=720;
         const ctx=sample.getContext('2d');
-        ctx.drawImage(Module.canvas,0,0,1280,720);
+        ctx.drawImage(game.canvas,0,0,1280,720);
         const pixels=ctx.getImageData(0,0,1280,720).data;
         return [[640,218], ...[307,529,750,972].map(x=>[x,410])].map(([cx,cy]) => {
             const xs=[],ys=[];
@@ -198,18 +158,15 @@ async function checkScreenMode(page, mode) {
             mode, {timeout: 7000});
     } catch (cause) {
         await capture(page, 'display-mode-' + mode);
-        throw new Error('Display input ' + JSON.stringify(await page.evaluate(() => window.menuSteps)), {cause});
+        throw new Error('Display input ' + JSON.stringify(await page.evaluate(() => [game.menu.page, game.menu.index, game.display.dataset.mode])), {cause});
     }
 }
 
 async function slotDigest(page, slot) {
     return page.evaluate(async number => {
-        const root = Module.arguments[Module.arguments.indexOf('-state_directory') + 1];
-        const bytes = FS.readFile(root + '/nes/' + number + '.sta');
-        if (!bytes.length) throw new Error('Empty save in slot ' + number);
-        const preview = FS.readFile(root + '/nes/' + number + '.sta.png');
-        if (preview[0] !== 137 || preview[1] !== 80 || preview[2] !== 78 || preview[3] !== 71)
-            throw new Error('Missing slot preview ' + number);
+        const {saved} = game.slots.cards[number-1];
+        const bytes = new TextEncoder().encode(JSON.stringify(saved.state));
+        if (!bytes.length || saved.video.length !== 256*240) throw Error('Empty slot or preview ' + number);
         const digest = await crypto.subtle.digest('SHA-256', bytes);
         return Array.from(new Uint8Array(digest)).join(',');
     }, slot);
@@ -266,134 +223,32 @@ async function capture(page, name) {
         'Switch reference colours on the border, brick and steel: ' + counts);
 }
 
-// Wait for MAME to present the press and its release even while the player
-// menu has paused the NES. A browser animation frame can precede SDL input.
+// Menus continue drawing while the cartridge is paused.
 async function renderFrames(page, count) {
-    const initial = await page.evaluate(() => window.presentationFrame || 0);
-    await page.waitForFunction(end => (window.presentationFrame || 0) >= end, initial + count);
+    await page.evaluate(n => new Promise(resolve => {
+        function tick() { if (--n > 0) requestAnimationFrame(tick); else resolve(); }
+        requestAnimationFrame(tick);
+    }), count);
 }
 
 async function menu(page, keys, persist = false) {
     const before = persist && await page.evaluate(() => storageWrites);
-    await page.locator('canvas').focus();
     for (const key of keys) {
-        assert.ok(menuKeys.includes(key), key);
-        const bit = 1 << menuKeys.indexOf(key);
-        // Release from the first SDL sample. Polling from Playwright while
-        // holding an arrow can trigger MAME's wall-clock autorepeat on slow hosts.
-        await page.evaluate(({bit, key}) => {
-            window.menuEdge = new Promise((resolve, reject) => {
-                let frames = 0;
-                const timer = setTimeout(() => {
-                    window.menuSample = null;
-                    reject(new Error('No input sample for ' + key));
-                }, 30000);
-                window.menuSample = () => {
-                    if (!(window.menuKeysHeld & bit)) return;
-                    if (key === 'Escape' && !window.menuActive) return;
-                    if (key === 'Enter' && !window.uiSelectPressed) return;
-                    if ((key === 'Enter' || key === 'Backspace') && ++frames < 6) return;
-                    clearTimeout(timer);
-                    window.menuSample = null;
-                    resolve(true);
-                };
-            });
-        }, {bit, key});
-        await page.keyboard.down(key);
-        try {
-            await page.evaluate(() => window.menuEdge);
-        } catch (cause) {
-            await capture(page, 'menu-' + key);
-            throw new Error('Menu did not sample ' + key + ' in ' + keys.join(' '), {cause});
-        } finally {
-            await page.keyboard.up(key);
-        }
-        await page.waitForFunction(() => window.menuKeysHeld === 0);
-        await renderFrames(page, 3);
-        await page.evaluate(key => {
-            (window.menuSteps ||= []).push([key, window.menuActive, window.selectedMenuRow(),
-                document.querySelector('#display').dataset.mode]);
-        }, key);
+        await page.keyboard.press(key);
+        await page.waitForFunction(() => !game.menu.busy);
+        await renderFrames(page, 2);
     }
     if (persist) await page.waitForFunction(count => storageWrites > count, before);
 }
 
-// Observe the game's signed stereo PCM before Web Audio schedules it.
 function observeSound() {
-    let output;
     window.activeAudioBuffers = 0;
-    Object.defineProperty(window, 'jsmame_stream_sink_update', {
-        set(callback) { output = callback; },
-        get() { return inspect; },
-    });
-    function inspect(address, frames) {
-        const pcm = window.HEAP16;
-        const start = address / 2;
-        let low = 32767, high = -32768;
-        for (let i = 0; i < frames; i++) {
-            const value = pcm[start + i * 2];
-            low = Math.min(low, value);
-            high = Math.max(high, value);
-        }
-        if (high - low > 128) window.activeAudioBuffers++;
-        return output(address, frames);
-    }
-}
-
-async function verifyScenarios(page, suite, players = 1, scenario = '') {
-    const script = readFileSync(path.join(__dirname, suite + '.lua'), 'utf8');
-    const goldens = suite === 'audio' ?
-        readFileSync(path.join(__dirname, 'fixtures/audio.csv'), 'utf8') :
-        ['combat','ending','campaign'].includes(suite) ?
-            readFileSync(path.join(__dirname, 'fixtures', suite, scenario + '.csv'), 'utf8') : '';
-    const inputs = suite === 'campaign' ?
-        readFileSync(path.join(__dirname, 'fixtures/campaign', scenario + '.pads'), 'utf8') : '';
-    const marker = 'BATTLECITY_' + suite.toUpperCase() + '_';
-    await page.setViewportSize({width: 640, height: 480});
-    await page.goto(url);
-    await page.evaluate(({script, labels, goldens, inputs, marker, players, scenario}) => {
-        // Advance the monotonic clock alongside each scripted fixture callback.
-        // The separate release clock checks use wall time and live PCM.
-        let fixtureTime = performance.now();
-        Object.defineProperty(performance, 'now', {value: () => fixtureTime});
-        window.requestAnimationFrame = callback => setTimeout(() => callback(fixtureTime += 1000 / 60), 0);
-        window.cancelAnimationFrame = clearTimeout;
-        Module.arguments.push('-video', 'none', '-sound', 'none');
-        Module.arguments.push('-autoboot_delay', '0', '-autoboot_script', '/suite.lua');
-        Module.preRun = [() => {
-            ENV.BATTLECITY_LABELS = '/game.lbl';
-            ENV.BATTLECITY_PLAYERS = String(players);
-            ENV.BATTLECITY_SCENARIO = scenario;
-            FS.writeFile('/game.lbl', labels);
-            FS.writeFile('/suite.lua', script);
-            if (inputs) {
-                FS.writeFile('/input.pads', inputs);
-                ENV.BATTLECITY_INPUT = '/input.pads';
-            }
-            if (goldens) {
-                ENV.BATTLECITY_GOLDENS = '/goldens.csv';
-                FS.writeFile('/goldens.csv', goldens);
-            }
-        }];
-        Module.print = message => {
-            if (String(message).startsWith('OPENING_TRACE')) window.openingTrace = message;
-            if (String(message).startsWith(marker)) window.scenarioResult = message;
-        };
-    }, {script, labels, goldens, inputs, marker, players, scenario});
-    await page.keyboard.press('Enter');
-    // Genuine automatic tally and intermissions take over seven emulated minutes.
-    const timeout = suite === 'game' ? 1800000 : suite === 'campaign' ? 600000 : 360000;
-    await page.waitForFunction(() => window.scenarioResult, null, {timeout, polling: 100});
-    const result = await page.evaluate(() => window.scenarioResult);
-    assert.equal(result, marker + (suite === 'audio' ? 'OK 27 full APU register traces + 6 mixes' : 'OK'));
-    if (suite === 'opening') console.log(await page.evaluate(() => window.openingTrace));
-    console.log('Chromium WebAssembly passed ' + result + (scenario ? ' ' + scenario : ''));
-}
-
-async function verifyCombat(page) {
-    for (const scenario of ['idle', 'solo', 'coop', 'drops']) {
-        await verifyScenarios(page, 'combat', scenario === 'coop' ? 2 : 1, scenario);
-    }
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function(...args) {
+        const pcm = this.buffer.getChannelData(0);
+        if (Math.max(...pcm) - Math.min(...pcm) > 128 / 32768) window.activeAudioBuffers++;
+        return start.apply(this,args);
+    };
 }
 
 async function verifySoloControls(page, suite) {
@@ -404,7 +259,7 @@ async function verifySoloControls(page, suite) {
     await press(page, 'k', () => gameState.stage === 0);
     const beforeIntro = await page.evaluate(() => window.activeAudioBuffers);
     await press(page, 'Enter', () => gameState.mode === 1 && gameState.players === 1);
-    await page.waitForFunction(before => Module.gameAudioContext.state === 'running' &&
+    await page.waitForFunction(before => game.sound.context.state === 'running' &&
         window.activeAudioBuffers >= before + 4, beforeIntro, {timeout: 30000});
     await press(page, 'w', () => gameState.y1 < 188);
     for (const [width, height] of [[1280,720], [1920,1080]]) {
@@ -465,9 +320,9 @@ async function verifySoloControls(page, suite) {
     for (const [i,flags] of [[1,'2'],[0,'3']]) {
         await reachFocus(page,[.625,.201+.058*i,.169,.041],'ArrowUp');
         await menu(page,['Enter']);
-        await page.waitForFunction(value=>Module.canvas.dataset.picture===value,flags);
+        await page.waitForFunction(value=>game.canvas.dataset.picture===value,flags);
     }
-    assert.equal(await page.evaluate(() => Module.canvas.style.imageRendering), 'auto');
+    assert.equal(await page.evaluate(() => game.canvas.style.imageRendering), 'auto');
     if (suite === 'menu-samples') return;
     await menu(page, ['Home','Enter','End','Enter']);
     await menu(page, ['Home','ArrowRight','ArrowRight','Enter']);
@@ -481,7 +336,7 @@ async function verifySoloControls(page, suite) {
         sample.width=320; sample.height=180;
         const ctx=sample.getContext('2d', {willReadFrequently:true});
         window.creditTitleY=()=>{
-            ctx.drawImage(Module.canvas,0,0,320,180);
+            ctx.drawImage(game.canvas,0,0,320,180);
             const p=ctx.getImageData(0,0,320,180).data;
             const corner=(320*4+20)*4;
             if (p[corner]+p[corner+1]+p[corner+2]>15) return -1;
@@ -506,7 +361,7 @@ async function verifySoloControls(page, suite) {
         function producerCardHeld() {
             const canvas=document.createElement('canvas');
             canvas.width=320; canvas.height=180;
-            const ctx=canvas.getContext('2d'); ctx.drawImage(Module.canvas,0,0,320,180);
+            const ctx=canvas.getContext('2d'); ctx.drawImage(game.canvas,0,0,320,180);
             const p=ctx.getImageData(0,0,320,180).data;
             let minX=320,maxX=-1,minY=180,maxY=-1;
             for(let y=0;y<180;++y) for(let x=0;x<320;++x) {
@@ -539,7 +394,7 @@ async function verifySoloControls(page, suite) {
         const sample = document.createElement('canvas');
         sample.width = 480; sample.height = 270;
         const ctx = sample.getContext('2d');
-        ctx.drawImage(Module.canvas, 0, 0, sample.width, sample.height);
+        ctx.drawImage(game.canvas, 0, 0, sample.width, sample.height);
         return [0, 1, 2, 3].every(i => {
             const x = Math.round((.196 + i * .203) * sample.width);
             const edge = ctx.getImageData(x, 93, 1, 5).data;
@@ -560,7 +415,7 @@ async function verifySoloControls(page, suite) {
     await renderFrames(page, 2);
     await capture(page, 'wallpaper-settings');
     const previewRanges = await page.evaluate(() => {
-        const canvas=Module.canvas, copy=document.createElement('canvas');
+        const canvas=game.canvas, copy=document.createElement('canvas');
         copy.width=canvas.width; copy.height=canvas.height;
         const ctx=copy.getContext('2d'); ctx.drawImage(canvas,0,0);
         return [0,1,2,3].map(i => {
@@ -578,7 +433,7 @@ async function verifySoloControls(page, suite) {
     await checkScreenMode(page, '0');
     await page.waitForFunction(() => document.querySelector('#display').dataset.menu === '0');
     const scanRows = await page.evaluate(() => {
-        const screen=Module.canvas, sample=document.createElement('canvas');
+        const screen=game.canvas, sample=document.createElement('canvas');
         sample.width=screen.width; sample.height=screen.height;
         const context=sample.getContext('2d');
         context.drawImage(screen,0,0);
@@ -611,7 +466,7 @@ async function verifyRewind(page, delayMs = 0) {
                 expected = await page.evaluate(({index, y}) => {
                     const saves = checkpoints.slice(index).filter(p => p.kind === 'save');
                     if (saves.length < 3 || gameState.mode !== 1 || gameState.y1 > y - 24) return null;
-                    // MAME steps back from the newest capture before loading.
+                    // Rewind steps back from the newest capture before loading.
                     const [older, newer] = saves.slice(-3);
                     return older.y > newer.y && newer.y >= gameState.y1 ? [newer, older] : null;
                 }, start);
@@ -667,14 +522,14 @@ async function verifyInterruptions(page) {
         await page.keyboard.press('j');
         await page.waitForTimeout(450);
         assert.deepEqual(await page.evaluate(() => gameState), frozen);
-        assert.equal(await page.evaluate(() => Module.hostHold),true);
+        assert.equal(await page.evaluate(() => game.hostHold),true);
         await page.evaluate(() => window.dispatchEvent(new Event('focus')));
         await page.waitForTimeout(100);
         assert.deepEqual(await page.evaluate(() => gameState), frozen);
         await page.keyboard.press('Enter');
         await page.waitForFunction(frame => gameState.frame !== frame, frozen.frame);
         assert.equal(await page.evaluate(() => gameState.mode), frozen.mode);
-        assert.equal(await page.evaluate(() => Module.hostHold),false);
+        assert.equal(await page.evaluate(() => game.hostHold),false);
         if (frozen.mode===2) {
             const cursor=await page.evaluate(() => gameState.cursor);
             await page.waitForTimeout(350);
@@ -684,27 +539,31 @@ async function verifyInterruptions(page) {
     await bothSizes('title');
     await menu(page,['Escape']);
     await page.waitForFunction(() => document.querySelector('#display').dataset.menu === '1');
-    const quotaError = page.waitForEvent('console', m => m.type() === 'error' && m.text().includes('Storage quota exceeded'));
-    await page.evaluate(() => {
-        const sync = FS.syncfs;
-        let finish;
-        FS.syncfs = (_, done) => { finish = done; };
-        Module.persistGameState();
-        FS.writeFile('/local/queued', 'first');
-        Module.persistGameState();
-        FS.writeFile('/local/queued', 'latest');
-        Module.persistGameState();
-        FS.syncfs = sync;
-        finish(new Error('Storage quota exceeded'));
+    const writes = await page.evaluate(async () => {
+        const slots = game.slots;
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function(...args) {
+            const request = put.apply(this,args);
+            this.transaction.abort();
+            return request;
+        };
+        const card = {saved:game.machine.snapshot(), locked:false};
+        try {
+            await slots.write(1, card);
+            throw Error('Aborted transaction was reported as successful');
+        } catch (error) {
+            if (slots.cards[1] || !/interrupted|abort/i.test(error.message)) throw error;
+        } finally { IDBObjectStore.prototype.put = put; }
+        await Promise.all([slots.write(1,{...card,date:1}), slots.write(1,{...card,date:2})]);
+        return storageWrites;
     });
-    await quotaError;
-    await page.waitForFunction(() => storageWrites === 1);
+    assert.equal(writes,2);
     assert.equal(await page.locator('#start,#loading,#notice,#hold,button,output').count(), 0);
     assert.equal(await page.evaluate(() => window.menuActive),true);
     await menu(page,['Backspace']);
     await page.waitForFunction(() => !window.menuActive);
     await start(page);
-    assert.equal(await page.evaluate(() => FS.readFile('/local/queued', {encoding:'utf8'})), 'latest');
+    assert.equal(await page.evaluate(() => game.slots.cards[1].date),2);
     await press(page,'s',() => gameState.selection===1);
     await press(page,'s',() => gameState.selection===2);
     await press(page,'Enter',() => gameState.mode===2);
@@ -722,16 +581,16 @@ async function verifyInterruptions(page) {
     // The menu suite selects these same modes with the keyboard. Compare the
     // resulting game viewports here with the same paused scene in every mode.
     const {width,height} = page.viewportSize();
-    const previousMode = await page.evaluate(() => Module.screenMode(-1));
+    const previousMode = await page.evaluate(() => game.preference('display'));
     for (const [mode,aspect,scale] of [[0,4/3,.83],[1,4/3,1],[2,256/224,.83],[3,width/height,1]]) {
-        await page.evaluate(value => Module.screenMode(value), mode);
+        await page.evaluate(value => game.preference('display',value), mode);
         const bounds = await page.locator('#display').boundingBox();
         const expectedWidth = Math.min(width,height*scale*aspect);
         assert.ok(Math.abs(bounds.width-expectedWidth)<1 && Math.abs(bounds.height-expectedWidth/aspect)<1,
             'Incorrect game viewport in display mode '+mode);
         await capture(page,'display-mode-'+mode);
     }
-    await page.evaluate(value => Module.screenMode(value), previousMode);
+    await page.evaluate(value => game.preference('display',value), previousMode);
     await loseFocus('j');
     await press(page,'Enter',() => gameState.mode===1);
     await page.waitForFunction(() => gameState.mode===4, null, {timeout:180000});
@@ -757,20 +616,6 @@ async function verify(engine, suite) {
         if (suite === 'interruptions') {
             await verifyInterruptions(page);
             console.log(engine.name()+' passed focus recovery, manual pause and Construction loss reset');
-            return;
-        }
-        if (suite === 'ending' || suite === 'campaign') {
-            const cases = suite === 'ending' ? ['solo','coop','base','lives'] : ['solo','coop'];
-            for (const scenario of cases) await verifyScenarios(page, suite, scenario === 'coop' ? 2 : 1, scenario);
-            return;
-        }
-        if (suite === 'combat') {
-            await verifyCombat(page);
-            return;
-        }
-        if (suite && !['controls','menu-samples'].includes(suite)) {
-            await verifyScenarios(page, suite);
-            if (suite === 'opening') await verifyScenarios(page, suite, 2);
             return;
         }
         if (suite !== 'menu-samples') await page.clock.install();
@@ -808,7 +653,7 @@ async function verify(engine, suite) {
         await page.evaluate(() => {
             window.addEventListener('keydown', () => {
                 const down = performance.now(), y = gameState.y2;
-                const context = Module.canvas.getContext('2d');
+                const context = game.canvas.getContext('2d');
                 const draw = context.putImageData;
                 let moved;
                 window.recordMovement = () => {
@@ -841,8 +686,7 @@ async function verify(engine, suite) {
         const saved = await page.evaluate(() => [gameState.stage, gameState.y1, gameState.y2]);
         await menu(page, ['Escape','Home','Enter','Home','Enter']);
         await capture(page, 'save-confirmation');
-        const slotPath=await page.evaluate(() => Module.arguments[Module.arguments.indexOf('-state_directory')+1]+'/nes/1.sta');
-        assert.equal(await page.evaluate(p => FS.analyzePath(p).exists,slotPath),false);
+        assert.equal(await page.evaluate(() => game.slots.cards[0]),null);
         await menu(page, ['Enter'], true);
         const firstSlot = await slotDigest(page, 1);
         // Cancel an overwrite of slot one, then create slot four with the same controls.
@@ -883,15 +727,14 @@ async function verify(engine, suite) {
         await menu(page, ['Enter','ArrowLeft','Enter','End','Enter']);
         await start(page, url);
         assert.equal(await slotDigest(page, 4), fourthSlot, 'slot four changed after reload');
-        assert.equal(await page.evaluate(() => Module.canvas.dataset.picture), '3', 'picture settings did not survive reload');
-        const lockPath = await page.evaluate(() => Module.arguments[Module.arguments.indexOf('-state_directory')+1]+'/nes/1.sta.lock');
-        assert.equal(await page.evaluate(p => FS.analyzePath(p).exists, lockPath), true, 'slot lock did not survive reload');
+        assert.equal(await page.evaluate(() => game.canvas.dataset.picture), '3', 'picture settings did not survive reload');
+        assert.equal(await page.evaluate(() => game.slots.cards[0].locked), true, 'slot lock did not survive reload');
         assert.equal(await slotDigest(page, 1), firstSlot, 'locked save changed after reload');
         await menu(page, ['Escape','Home','ArrowDown','Enter','Home','Enter']);
         await page.waitForFunction(() => gameState.mode === 5 && gameState.players === 2);
         assert.deepEqual(await page.evaluate(() => [gameState.stage, gameState.y1, gameState.y2]), saved);
         await menu(page, ['Escape','Home','Enter','Home','Delete'], true);
-        assert.equal(await page.evaluate(p => FS.analyzePath(p).exists, lockPath), false, 'slot remained locked');
+        assert.equal(await page.evaluate(() => game.slots.cards[0].locked), false, 'slot remained locked');
         await menu(page, ['Home','Enter','Home','Enter'], true);
         await press(page, 'Enter', () => gameState.mode === 1);
         await page.keyboard.down('ArrowDown');
@@ -902,16 +745,6 @@ async function verify(engine, suite) {
         await page.waitForFunction(() => gameState.mode===0 && !gameState.titleScroll && !window.menuActive);
         assert.deepEqual(errors, []);
         console.log(engine.name() + ' passed 720p/1080p viewport, solo, stage selection, Construction, co-op, shooting, pause, rewind and persistent save/load');
-        if (engine === chromium && suite !== 'controls') {
-            await verifyScenarios(page, 'attract');
-            await verifyScenarios(page, 'opening', 1);
-            await verifyScenarios(page, 'opening', 2);
-            await verifyCombat(page);
-            for (const name of ['solo','coop','base','lives']) await verifyScenarios(page, 'ending', name === 'coop' ? 2 : 1, name);
-            for (const name of ['solo','coop']) await verifyScenarios(page, 'campaign', name === 'coop' ? 2 : 1, name);
-            await verifyScenarios(page, 'game');
-            await verifyScenarios(page, 'audio');
-        }
     } finally {
         await browser.close();
     }
@@ -921,9 +754,7 @@ async function verify(engine, suite) {
     if (!url) throw new Error('Serve the packaged site and pass its URL');
     const requested = process.argv[4];
     const suite = process.argv[5];
-    if (suite && !['controls', 'menu-samples', 'interruptions', 'rewind'].includes(suite) && (requested !== 'chromium' || !['attract', 'opening', 'combat', 'ending', 'campaign', 'game', 'audio'].includes(suite))) {
-        throw new Error('Use controls, menu-samples, interruptions or rewind for either browser, or attract, opening, combat, ending, campaign, game or audio for Chromium');
-    }
+    if (suite && !['controls','menu-samples','interruptions','rewind'].includes(suite)) throw Error('Unknown suite ' + suite);
     for (const engine of [chromium, webkit]) {
         if (!requested || engine.name() === requested) await verify(engine, suite);
     }

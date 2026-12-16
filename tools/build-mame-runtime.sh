@@ -7,18 +7,7 @@ out="$repo/build/mame-runtime/$platform"
 revision=ce8812e6a1dcafc97fbafc6d48b0c8184984845f
 tree="$out/mame"
 case "$platform" in
-    web)
-        if [[ -z ${EMSDK:-} ]] && command -v emcc >/dev/null; then
-            candidate=$(dirname "$(dirname "$(dirname "$(realpath "$(command -v emcc)")")")")
-            if [[ -x "$candidate/upstream/emscripten/emcc" ]]; then export EMSDK="$candidate"; fi
-        fi
-        : "${EMSDK:?Activate the Emscripten SDK with source emsdk_env.sh before building}"
-        [[ -x "$EMSDK/upstream/emscripten/emcc" ]] || { echo "Invalid EMSDK compiler path" >&2; exit 1; }
-        export PATH="$EMSDK/upstream/emscripten:$PATH"
-        command -v emmake >/dev/null
-        command -v embuilder >/dev/null
-        python3 -c 'from compression import zstd' || { echo "Web packaging requires Python 3.14 or newer" >&2; exit 1; }
-        ;;
+    web) : ;;
     android) : "${ANDROID_NDK_HOME:?Android NDK required}" "${SDL_INSTALL_ROOT:?Android SDL 3.4.12 installation required}" ;;
     *) echo "Expected web or android" >&2; exit 2 ;;
 esac
@@ -28,6 +17,12 @@ case "${2:-game}" in
     --probe) rom="$out/probe.nes"; python3 "$repo/tests/nes/probe.py" "$rom" ;;
     *) rom=$(realpath -e "$2") ;;
 esac
+if [[ $platform == web ]]; then
+    python3 "$repo/tools/package-web-runtime.py" "$rom" "$out/battlecity-web.zip"
+    rm -rf -- "$out/site"
+    python3 -m zipfile -e "$out/battlecity-web.zip" "$out/site"
+    exit
+fi
 if [[ ! -d "$tree/.git" ]]; then
     git init -q "$tree"
 fi
@@ -45,11 +40,10 @@ python3 "$tree/scripts/build/file2str.py" "$repo/runtime/menu-regular.bdc" "$tre
 # touch earlier hunks, so reverse-checking each patch separately is ambiguous.
 (
     patches=(
-        menu-font rewind save web-video menu-input rewind-scheduler
-        direct-rewind web-clock nes-palette slot-preview picture menu-viewport
-        tv-startup tv-gamepads rewind-boundary
+        menu-font rewind save menu-input rewind-scheduler
+        direct-rewind nes-palette slot-preview picture menu-viewport
+        tv-startup tv-gamepads rewind-boundary tv-render
     )
-    if [[ $platform == android ]]; then patches+=(tv-render); fi
     for i in "${!patches[@]}"; do patches[i]="$repo/runtime/${patches[i]}.patch"; done
     # Include modified tracked files so removing a patch restores the pinned source.
     mapfile -t files < <({
@@ -79,28 +73,8 @@ if ! cmp -s "$repo/runtime/mainmenu.cpp" "$tree/src/frontend/mame/ui/mainmenu.cp
 fi
 
 flags=(TARGET=mame SUBTARGET=battlecity SOURCES=src/mame/nintendo/nes.cpp OSD=sdl3 -j"${BUILD_JOBS:-2}")
-if [[ "$platform" == android ]]; then
-    PARAMS=--with-android=34 make -C "$tree" android-arm REGENIE=1 "SDL_INSTALL_ROOT=$SDL_INSTALL_ROOT" "${flags[@]}"
-    libs="$tree/android-project/app/src/main/libs/armeabi-v7a"
-    cp "$SDL_INSTALL_ROOT/lib/libSDL3.so" "$libs/"
-    cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so" "$libs/"
-    "${GRADLE_BIN:-gradle}" -p "$repo/runtime/android" -PmameTree="$tree" -Pcartridge="$rom" assembleDebug testDebugUnitTest
-else
-    cp "$repo/runtime/browser/audio.js" "$tree/src/osd/modules/sound/js_sound.js"
-    # The upstream generated link project resolves absolute asset paths.
-    embuilder build sdl3 sdl3_ttf
-    # GENie embeds keyboard and pre-JS paths in the generated link recipe.
-    # The upstream target does not track changes to those embedded files.
-    rm -f "$tree/battlecity.html"
-    emmake make -C "$tree" asmjs REGENIE=1 "${flags[@]}" \
-        "LDOPTS=-sGROWABLE_ARRAYBUFFERS=0 --pre-js $repo/runtime/browser/storage.js -lidbfs.js --embed-file $repo/runtime/browser/keyboard.cfg@/keyboard.cfg"
-    # Use the same Zstandard source as MAME. The decoder needs no JS glue.
-    zstd="$tree/3rdparty/zstd"
-    emcc -Oz -I"$zstd/lib" "$zstd/build/single_file_libs/zstddeclib-in.c" --no-entry \
-        -sFILESYSTEM=0 -sMALLOC=emmalloc -sINITIAL_MEMORY=6MB -sSTACK_SIZE=256KB \
-        -Wl,--export=malloc,--export=ZSTD_decompress -o "$tree/decoder.wasm"
-    python3 "$repo/tools/package-web-runtime.py" "$tree" "$rom" "$out/battlecity-web.zip"
-    rm -rf -- "$out/site/core" "$out/site/battlecity.wasm" "$out/site/battlecity.js"
-    rm -f -- "$out/site/title.png" "$out/site/game_icon.png"
-    python3 -m zipfile -e "$out/battlecity-web.zip" "$out/site"
-fi
+PARAMS=--with-android=34 make -C "$tree" android-arm REGENIE=1 "SDL_INSTALL_ROOT=$SDL_INSTALL_ROOT" "${flags[@]}"
+libs="$tree/android-project/app/src/main/libs/armeabi-v7a"
+cp "$SDL_INSTALL_ROOT/lib/libSDL3.so" "$libs/"
+cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so" "$libs/"
+"${GRADLE_BIN:-gradle}" -p "$repo/runtime/android" -PmameTree="$tree" -Pcartridge="$rom" assembleDebug testDebugUnitTest

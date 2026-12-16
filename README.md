@@ -2,20 +2,20 @@
 
 项目复刻 Nintendo Switch 英文《南梦宫博物馆档案 Vol. 2》收录的《坦克大战》。从入口直接启动《坦克大战》，支持 Web 键盘和 Android TV 手柄。
 
-Web 与 Android TV 共用一张由 cc65 编译的 NES 卡带，运行在同一版本的 MAME NES 核心上。游戏包含单人、同机双人、35 张地图和 Construction 编辑器。开场、引擎、射击和爆炸由卡带的四个 NES 声道播放。本版本的还原进度、官方参考和测试结果见[复刻验收记录](runtime/cartridge/README.md)和[英文 Switch 画面对照](runtime/cartridge/switch-comparison.md)。
+Web 与 Android TV 共用一张由 cc65 编译的 NES 卡带。Web 使用 JSNES 3.1.0，Android TV 使用 MAME。游戏包含单人、同机双人、35 张地图和 Construction 编辑器。开场、引擎、射击和爆炸由卡带的四个 NES 声道播放。本版本的还原进度、官方参考和测试结果见[复刻验收记录](runtime/cartridge/README.md)和[英文 Switch 画面对照](runtime/cartridge/switch-comparison.md)。
 
 | 目标 | 从仓库根目录构建 | 产物 |
 | --- | --- | --- |
-| Web | `bash tools/build-mame-runtime.sh web` | `build/mame-runtime/web/battlecity-web.zip` |
+| Web | `npm ci --prefix web --ignore-scripts && bash tools/build-mame-runtime.sh web` | `build/mame-runtime/web/battlecity-web.zip` |
 | Android TV（32 位 ARM，Android 14 及以上） | `bash tools/build-mame-runtime.sh android` | `runtime/android/build/outputs/apk/debug/BattleCity-debug.apk` |
 
 Android TV 2.1.0（版本代码 3）的应用 ID 为 `org.jiangc.bc`。电视横幅只显示坦克，系统应用名在中文环境中为「坦克大战」，其他语言为 Battle City。从 GitHub Actions 下载 `game-tv-armeabi-v7a`，解压后安装 `tv-armeabi-v7a.apk`。
 
 如果电视上还装着 `org.jiangc.bc.runtime`，桌面可能出现两个同名入口。两个应用的存档和设置相互独立，安装时不会迁移或删除原有数据。覆盖安装同一应用需要签名一致。
 
-Web 版下载 `game-web`，解压其中的 `BattleCity-Web.zip`，通过 HTTPS 或本机 HTTP 服务打开。页面会预加载游戏，按一次 Enter 启动，首帧显示前保留标题画面。下载中断时会自动重试，也可以按 Enter 继续。服务器支持 HTTP Range 时，未下完的核心分块可以断点续传。
+Web 版下载 `game-web`，解压其中的 `BattleCity-Web.zip`，通过 HTTPS 或本机 HTTP 服务打开。页面预加载游戏，按一次 Enter 启动。首次加载的资源合计小于 1 MB，服务器可开启 gzip 或 Brotli 进一步减少传输量。下载中断会自动重试，也可以按 Enter 重试。
 
-浏览器允许站点存储时，刷新后会复用已校验的文件。首次完整缓存后，重开原网址会直接使用本地版本，也可以离线游玩。联网时，游戏显示首帧后才检查更新，新版本下载并校验完成后在下次打开时生效。如果引擎启动失败，按 Enter 重新加载页面，加载后再按 Enter 启动。
+首次完整缓存后，重开原网址可以离线游玩。新版本通过完整性检查且旧标签页全部关闭后生效。建议让 `index.html` 与 `offline.js` 每次重新验证，`core/` 下文件可长期缓存。Web 存档按卡带区分，旧版 MAME 网页存档不能在新版读取。电视存档不受影响。
 
 WASD 移动，J 或 K 开火。游戏与系统菜单保留英文。Android TV 支持通用手柄、Switch Pro 和配对 Joy-Con。
 

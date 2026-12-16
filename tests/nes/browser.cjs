@@ -5,45 +5,39 @@ const path = require('node:path');
 const {chromium, webkit} = createRequire(path.resolve(__dirname, '../../web/package.json'))('@playwright/test');
 
 function observeSound() {
-    // The MAME Web Audio backend receives interleaved signed 16-bit PCM.
-    // Observe that boundary before host audio scheduling or resampling.
-    let forward;
     window.diagnosticSamples = 0;
-    Object.defineProperty(window, 'jsmame_stream_sink_update', {
-        set(callback) { forward = callback; },
-        get() { return observeBuffer; },
-    });
-    function observeBuffer(address, count) {
-        const samples = window.HEAP16;
-        const offset = address / 2;
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function(...args) {
+        const samples = this.buffer.getChannelData(0);
+        const count = samples.length;
         const periods = [];
         let last = -1;
         for (let i = 1; i < count; i++) {
-            if (samples[offset + 2*i - 2] <= 0 && samples[offset + 2*i] > 0) {
+            if (samples[i-1] <= 0 && samples[i] > 0) {
                 if (last >= 0) periods.push(i - last);
                 last = i;
             }
         }
         if (periods.length >= 2) {
             periods.sort((a, b) => a - b);
-            window.lastDiagnosticPitch = Module.gameAudioContext.sampleRate /
+            window.lastDiagnosticPitch = game.sound.context.sampleRate /
                 periods[Math.floor(periods.length / 2)];
         }
         window.diagnosticSamples += count;
-        return forward(address, count);
-    }
+        return start.apply(this,args);
+    };
 }
 
 async function expectPitch(page, mask) {
     const expected = 1789773 / (16 * (0x181 + 8 * mask));
     try {
-        await page.waitForFunction(pitch => Module.gameAudioContext.state === 'running' &&
+        await page.waitForFunction(pitch => game.sound.context.state === 'running' &&
             Math.abs(window.lastDiagnosticPitch - pitch) < 2, expected, {timeout: 45000});
     } catch (error) {
         const observed = await page.evaluate(() => ({
             pitch: window.lastDiagnosticPitch,
             samples: window.diagnosticSamples,
-            context: Module.gameAudioContext?.state,
+            context: game.sound.context?.state,
             focus: document.activeElement.id,
         }));
         throw new Error('Missing tone for input mask ' + mask + ': ' + JSON.stringify(observed), {cause: error});
@@ -71,11 +65,13 @@ async function verify(browserType, url) {
         await page.addInitScript(observeSound);
         async function boot() {
             await page.goto(url);
-            await page.evaluate(() => {
-                Module.arguments.push('-autoboot_delay', '0', '-autoboot_script', '/observe.lua');
-                Module.preRun = [() => FS.writeFile('/observe.lua',
-                    'loaded=emu.add_machine_post_load_notifier(function() print("LOADED") end)')];
-                Module.print = line => { if (line === 'LOADED') window.restored = true; };
+            await page.evaluate(async () => {
+                const {Machine} = await pending;
+                const restore = Machine.prototype.restore;
+                Machine.prototype.restore = function(saved) {
+                    restore.call(this,saved);
+                    window.restored = this.frame === saved.frame;
+                };
             });
             await page.keyboard.press('Enter');
         }
@@ -108,16 +104,16 @@ async function verify(browserType, url) {
         await expectPitch(page, 2);
         await page.keyboard.up('n');
         // Allow two 60-frame rewind checkpoints to accumulate before opening the menu.
-        await page.waitForFunction(() => window.diagnosticSamples >= 3 * Module.gameAudioContext.sampleRate,
+        await page.waitForFunction(() => window.diagnosticSamples >= 3 * game.sound.context.sampleRate,
             null, {timeout: 180000});
-        await page.evaluate(require('./browser-storage.cjs'));
+        await page.waitForFunction(() => game.history.length >= 2);
         await pressMenuKeys(page, ['r']);
         await page.waitForFunction(() => window.restored);
         await page.keyboard.down('j');
         await expectPitch(page, 1);
         await page.keyboard.up('j');
         await pressMenuKeys(page, ['Escape', 'Home', 'Enter', 'Home', 'Enter', 'Enter']);
-        await page.waitForFunction(() => storageWrites > 0);
+        await page.waitForFunction(() => game.slots.cards[0]?.saved);
         await boot();
         await expectPitch(page, 0);
         await pressMenuKeys(page, ['Escape', 'Home', 'ArrowDown', 'Enter', 'Home', 'Enter']);

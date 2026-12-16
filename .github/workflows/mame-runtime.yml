@@ -155,13 +155,13 @@ jobs:
         with:
           name: cartridge
           path: build/shared
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
       - name: Build Web
         run: |
           exec > >(tee "$RUNNER_TEMP/battlecity-build.log") 2>&1
-          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
-          "$RUNNER_TEMP/emsdk/emsdk" install 6.0.2
-          "$RUNNER_TEMP/emsdk/emsdk" activate 6.0.2
-          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          npm ci --prefix web --ignore-scripts --omit=dev
           bash tools/build-mame-runtime.sh web "build/shared/$CARTRIDGE.nes"
       - name: Verify the packaged cartridge
         run: |
@@ -173,6 +173,25 @@ jobs:
           name: ${{ inputs.cartridge }}-web
           path: deliverable/BattleCity-Web.zip
           if-no-files-found: error
+
+  web-replay:
+    needs: cartridge
+    if: inputs.cartridge == 'game'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: cartridge
+          path: build/shared
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Verify JSNES audio and replays through stage 70
+        run: |
+          npm ci --prefix web --ignore-scripts --omit=dev
+          node tests/nes/jsnes-audio.mjs build/shared/game.nes build/shared/game.lbl
+          node tests/nes/jsnes-campaign.mjs build/shared/game.nes build/shared/game.lbl solo coop loop
 
   web-tests:
     needs: package-web
@@ -195,7 +214,7 @@ jobs:
       - name: Exercise the packaged site
         run: |
           exec > >(tee "$RUNNER_TEMP/battlecity-test.log") 2>&1
-          npm ci --prefix web
+          npm ci --prefix web --ignore-scripts
           node tests/nes/audio-clock.cjs
           (cd web && npx playwright install --with-deps chromium webkit)
           python3 -m zipfile -e deliverable/BattleCity-Web.zip "$RUNNER_TEMP/web-site"
@@ -203,9 +222,9 @@ jobs:
           server_pid=$!
           trap 'kill "$server_pid"' EXIT
           curl --retry 8 --retry-connrefused -fsS http://127.0.0.1:8765/ -o /dev/null
+          node tests/nes/browser-replay.cjs http://127.0.0.1:8765/
           if [[ "$CARTRIDGE" == probe ]]; then
             node tests/nes/browser.cjs http://127.0.0.1:8765/
-            node tests/nes/browser-replay.cjs http://127.0.0.1:8765/
           else
             set -o pipefail
             node tests/nes/browser-download.cjs "$RUNNER_TEMP/web-site"
@@ -368,7 +387,7 @@ jobs:
           path: build/tv-result/
 
   ending-parity:
-    needs: [web-tests, package-tv]
+    needs: [web-replay, web-tests, package-tv]
     if: inputs.cartridge == 'game'
     runs-on: ubuntu-24.04
     steps:

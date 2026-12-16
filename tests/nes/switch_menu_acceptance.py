@@ -115,7 +115,7 @@ def measure(samples, destination):
                              video=ref['video'], seconds=ref['seconds'], previous=old, current=new,
                              previous_repeat=old_repeat, current_repeat=new_repeat, noise=noise,
                              passed=(new-old >= -noise) and same_focus))
-    assert len(references) == 34 and len(rows) == 4*len(references)
+    assert len(references) == 34 and len(rows) == len(DISPLAYS)*len(references)
     write_csv(rows, destination)
     return rows
 

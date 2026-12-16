@@ -1,16 +1,6 @@
 --- a/src/emu/machine.cpp
 +++ b/src/emu/machine.cpp
-@@ -9,6 +9,9 @@
- ***************************************************************************/
- 
- #include "emu.h"
-+#ifdef __EMSCRIPTEN__
-+#include <emscripten.h>
-+#endif
- 
- #include "config.h"
- #include "crsshair.h"
-@@ -991,11 +994,25 @@
+@@ -991,11 +991,25 @@
  
  			// open the file
  			emu_file file(m_saveload_searchpath ? m_saveload_searchpath : "", openflags);
@@ -37,22 +27,7 @@
  
  				// handle the result
  				switch (saverr)
-@@ -1014,6 +1031,14 @@
- 
- 				case STATERR_NONE:
- 				{
-+#ifdef __EMSCRIPTEN__
-+					if (saving)
-+					{
-+						EM_ASM({ Module.persistGameState(); });
-+						break;
-+					}
-+					EM_ASM({ Module.clearGameAudio(); });
-+#endif
- 					const char *const opnamed = (m_saveload_schedule == saveload_schedule::LOAD) ? "Loaded" : "Saved";
- 					if (!m_save.supported())
- 						popmessage("%s state %s %s.\nWarning: Save states are not officially supported for this system.", opnamed, preposname, m_saveload_pending_file);
-@@ -1027,9 +1051,7 @@
+@@ -1027,9 +1041,7 @@
  					break;
  				}
  

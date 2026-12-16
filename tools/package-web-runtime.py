@@ -1,55 +1,88 @@
-"""Package the compiled Web runtime and its matching cartridge identity for static hosting."""
+"""Build a self-hosted Web game from the shared cartridge and locked JSNES."""
 import argparse
+import gzip
 import json
+import re
 from base64 import b64encode
-from compression import zstd
 from hashlib import sha256
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNTIME = ROOT / 'runtime'
+WEB = RUNTIME / 'browser'
+RES = RUNTIME / 'android/src/main/res'
+JSNES = ROOT / 'web/node_modules/jsnes'
 
 
-def build(tree, cartridge, output):
-    repo = Path(__file__).resolve().parents[1]
-    browser = repo / 'runtime/browser'
-    images = repo / 'runtime/android/src/main/res'
-    wasm = (tree / 'battlecity.wasm').read_bytes()
-    part_size = 2 * 1024 * 1024
-    with ZipFile(output, 'w', compression=ZIP_DEFLATED) as archive:
-        def asset(data, suffix):
-            digest = sha256(data).hexdigest()
-            name = f'core/{digest}.{suffix}'
-            if name not in archive.namelist():
-                archive.writestr(name, data, compress_type=ZIP_STORED if suffix == 'bin' else ZIP_DEFLATED)
-            return dict(hash=digest, size=len(data))
+def encoded(data):
+    return b64encode(data).decode('ascii')
 
-        # Each frame can be verified, decoded and compiled before the next arrives.
-        parts = [asset(zstd.compress(wasm[start:start+part_size], level=18), 'bin')
-                 for start in range(0, len(wasm), part_size)]
-        shell = (browser / 'index.html').read_bytes()
-        for token, png in ((b'@TITLE_PNG@', browser / 'title.png'),
-                           (b'@ICON_PNG@', images / 'drawable-xhdpi/game_icon.png')):
-            shell = shell.replace(token, b'data:image/png;base64,' + b64encode(png.read_bytes()))
-        manifest = dict(shell=sha256(shell).hexdigest(), parts=parts, partSize=part_size,
-                        size=len(wasm), sha256=sha256(wasm).hexdigest(),
-                        decoder=asset((tree / 'decoder.wasm').read_bytes(), 'wasm'),
-                        cartridge=asset(cartridge.read_bytes(), 'nes'),
-                        script=asset((tree / 'battlecity.js').read_bytes(), 'js'))
-        html = shell.decode().replace('@CORE_MANIFEST@', json.dumps(manifest, separators=(',', ':')))
-        html = html.replace('@CARTRIDGE_SHA256@', manifest['cartridge']['hash'])
-        archive.writestr('index.html', html)
-        for file in (browser / 'offline.js',
-                     *(images / f'drawable-nodpi/battle_{name}.jpg' for name in ('surround', 'stars', 'symbols'))):
-            archive.write(file, file.name)
-        for license in (repo / 'LICENSE', repo / 'runtime/cartridge/NOTICE', repo / 'runtime/Menu-Font-LICENSE.txt'):
-            archive.write(license, 'licenses/' + license.name)
-        for license in (tree / 'COPYING', *sorted((tree / 'docs/legal').iterdir())):
-            archive.write(license, 'licenses/MAME/' + license.name)
-        archive.write(tree / '3rdparty/zstd/LICENSE', 'licenses/zstd/LICENSE')
+
+def digest(data):
+    return sha256(data).hexdigest()
+
+
+def assets(cartridge):
+    rom = cartridge.read_bytes()
+    labels = cartridge.with_suffix('.lbl')
+    session = None
+    if labels.exists():
+        addresses = {name: int(value,16) for value, name in
+                     re.findall(r'^al ([0-9a-fA-F]+) \._(\w+)$', labels.read_text(), re.M)}
+        session = {key: addresses[key] for key in ('mode', 'demo')}
+    staff = []
+    for line in (RUNTIME / 'staff-roll.inc').read_text().splitlines():
+        if line.strip().startswith('{'):
+            staff.append(json.loads('[' + line.split('{',1)[1].rsplit('}',1)[0] + ']'))
+    thumbs = (RUNTIME / 'wallpaper-previews.h').read_text()
+    walls = [encoded(bytes.fromhex(''.join(re.findall(r'0x(..)', body))))
+             for body in re.findall(r'_jpeg\[\] = \{([^}]+)\}', thumbs)]
+    assert len(walls) == 3 and staff
+    return dict(rom=encoded(rom), identity=digest(rom), session=session, staff=staff, walls=walls,
+                font=encoded((RUNTIME / 'menu-regular.bdc').read_bytes()),
+                menus=[encoded((WEB / f'menu-{height}.png').read_bytes()) for height in (720,1080)])
+
+
+def build(cartridge, output):
+    version = json.loads((JSNES / 'package.json').read_text())['version']
+    assert version == json.loads((ROOT / 'web/package.json').read_text())['dependencies']['jsnes']
+    shell = (WEB / 'index.html').read_text()
+    for token, png in (('@TITLE_PNG@', WEB / 'title.png'), ('@ICON_PNG@', RES / 'drawable-xhdpi/game_icon.png')):
+        shell = shell.replace(token, 'data:image/png;base64,' + encoded(png.read_bytes()))
+    wallpaper = (RES / 'drawable-nodpi/battle_surround.jpg').read_bytes()
+    # Cover the launcher and wallpaper in the release identity, too.
+    sources = ['// launcher ' + digest(shell.encode() + wallpaper),
+               (JSNES / 'dist/jsnes.min.js').read_text().split('//# sourceMappingURL=')[0],
+               'const assets = ' + json.dumps(assets(cartridge), separators=(',', ':')) + ';']
+    sources.extend((WEB / file).read_text() for file in ('machine.mjs','audio.js','storage.js','menu.js','game.js'))
+    bundle = '\n'.join(sources).encode()
+    identity = digest(bundle)
+    html = shell.replace('@BUNDLE_HASH@', identity).replace('@BUNDLE_SIZE@', str(len(bundle))).encode()
+    files = {'index.html':html, f'core/{identity}.js':bundle, 'battle_surround.jpg':wallpaper}
+    releases = {name:digest(data) for name,data in files.items()}
+    worker = (WEB / 'offline.js').read_text().replace('@BUNDLE_HASH@', identity)
+    files['offline.js'] = worker.replace('@RELEASE_FILES@', json.dumps(releases)).encode()
+    raw = sum(map(len, files.values()))
+    wire = sum(len(gzip.compress(data, 6)) if not name.endswith('.jpg') else len(data) for name,data in files.items())
+    print(f'Web initial resources: {raw:,} bytes, estimated gzip transfer: {wire:,} bytes')
+    if raw >= 1_000_000:
+        raise ValueError('First download must be smaller than 1 MB without HTTP compression')
+    if wire > 500_000:
+        print('::warning::Web initial transfer exceeds 500 KB')
+    with ZipFile(output,'w',compression=ZIP_DEFLATED,compresslevel=9) as archive:
+        for name,data in files.items():
+            archive.writestr(name,data)
+        for name in ('battle_stars.jpg','battle_symbols.jpg'):
+            archive.write(RES / 'drawable-nodpi' / name, name)
+        for file in (ROOT / 'LICENSE', RUNTIME / 'cartridge/NOTICE', RUNTIME / 'Menu-Font-LICENSE.txt'):
+            archive.write(file,'licenses/' + file.name)
+        archive.write(JSNES / 'LICENSE','licenses/jsnes/LICENSE')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    for argument in ('tree', 'cartridge', 'output'):
-        parser.add_argument(argument, type=Path)
+    parser.add_argument('cartridge',type=Path)
+    parser.add_argument('output',type=Path)
     args = parser.parse_args()
-    build(args.tree, args.cartridge, args.output)
+    build(args.cartridge, args.output)

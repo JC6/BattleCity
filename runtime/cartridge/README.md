@@ -1,6 +1,6 @@
 # Battle City 复刻验收记录
 
-对照目标为 Nintendo Switch 英文合集《NAMCO MUSEUM ARCHIVES Volume 2》内的 Battle City。卡带使用 C 和 6502 汇编，构建脚本将项目的像素图、字体和图块转换成 NES 图形数据，35 张地图与出敌顺序取自仓库关卡表。卡带采用 iNES mapper 5（MMC5）、32 KiB PRG、16 KiB CHR 和两个 NES 手柄端口。Web 与 Android TV 封装使用同一卡带和 MAME 修订版。[任天堂 Switch 商店](https://www.nintendo.com/en-gb/Games/Nintendo-Switch-download-software/NAMCO-MUSEUM-ARCHIVES-Volume-2-1800373.html) · [关卡数据](stages.json) · [第三方声明](../../THIRD_PARTY_NOTICES.md)
+对照目标为 Nintendo Switch 英文合集《NAMCO MUSEUM ARCHIVES Volume 2》内的 Battle City。卡带使用 C 和 6502 汇编，构建脚本将项目的像素图、字体和图块转换成 NES 图形数据，35 张地图与出敌顺序取自仓库关卡表。卡带采用 iNES mapper 5（MMC5）、32 KiB PRG、16 KiB CHR 和两个 NES 手柄端口。Web 由 JSNES 运行卡带，Android TV 由 MAME 运行同一份卡带。[任天堂 Switch 商店](https://www.nintendo.com/en-gb/Games/Nintendo-Switch-download-software/NAMCO-MUSEUM-ARCHIVES-Volume-2-1800373.html) · [关卡数据](stages.json) · [第三方声明](../../THIRD_PARTY_NOTICES.md)
 
 本轮核验了出生闪光、护盾、四个方向的炮弹、基地失守后的三条结局及核心连续回退。离线报告包含逐帧对照、两段可播放的结束音乐和实际输出的时钟数据。[本轮详细记录](switch-comparison.md) · [离线报告](../../build/battlecity/Switch-Runtime-Comparison.html)
 
@@ -105,7 +105,7 @@ python3 tests/nes/verify_match.py build/battlecity/game.nes
 
 ## 构建与复验
 
-本次选用的核心项目均超过 2,000 stars。2026-11-21 经 GitHub 官方 API 核对，MAME 为 10,734、cc65 为 2,714、Emscripten 为 27,789、SDL 为 17,042、Gradle 为 18,936、Playwright 为 100,713。Android SDK / NDK 随官方平台工具链使用。[MAME](https://github.com/mamedev/mame) · [cc65](https://github.com/cc65/cc65) · [Emscripten](https://github.com/emscripten-core/emscripten) · [SDL](https://github.com/libsdl-org/SDL) · [Gradle](https://github.com/gradle/gradle) · [Playwright](https://github.com/microsoft/playwright)
+本次选用的核心项目均超过 2,000 stars。2026-11-21 经 GitHub 官方 API 核对，MAME 为 10,734、cc65 为 2,714、SDL 为 17,042、Gradle 为 18,936、Playwright 为 100,713。Android SDK / NDK 随官方平台工具链使用。[MAME](https://github.com/mamedev/mame) · [cc65](https://github.com/cc65/cc65) · [JSNES](https://github.com/bfirsh/jsnes) · [SDL](https://github.com/libsdl-org/SDL) · [Gradle](https://github.com/gradle/gradle) · [Playwright](https://github.com/microsoft/playwright)
 
 安装 Python 3 和 cc65 后，可在仓库根目录构建卡带和测试所需的符号表。
 
@@ -159,18 +159,22 @@ for scenario in idle solo coop drops; do
 done
 ```
 
-**Web**。按[构建说明](../README.md)生成站点，安装 web 目录中的 Playwright 依赖及 Chromium、WebKit。启动 HTTP 服务后在另一终端执行第二条命令。键盘用例通过成品入口操作游戏，只读观察卡带状态。Chromium 还在成品 WebAssembly 内运行标题、开场、战斗、关末和完整对局脚本。自动回放按 MAME 的仿真帧计数，直接读取 NES 画面和 APU 寄存器。键盘验收采用浏览器正常显示和 Web Audio 输出。
+**Web** 通过[构建说明](../README.md)生成站点，安装 Playwright 的 Chromium、WebKit 并启动本地 HTTP 服务。键盘用例从成品入口操作游戏。JSNES 通过相同的卡带输入和参考数据检查单人、双人、70 关循环以及 27 条音效和 6 组混音。原生 MAME 继续运行 Lua 场景检查。
 
 ```sh
 python3 -m http.server 8765 --bind 127.0.0.1 --directory build/mame-runtime/web/site
-node tests/nes/browser-game.cjs http://127.0.0.1:8765/
 ```
 
-要单独复验 Chromium 内的卡带用例，可指定符号表、浏览器名和测试名，将末尾的 `opening` 换成 `attract`、`combat`、`ending`、`campaign`、`game` 或 `audio` 即可复验相应部分。
+在另一终端运行以下检查。
 
 ```sh
-node tests/nes/browser-game.cjs http://127.0.0.1:8765/ build/mame-runtime/web/game.lbl chromium opening
+node tests/nes/browser-game.cjs http://127.0.0.1:8765/
+node tests/nes/jsnes-audio.mjs build/mame-runtime/web/game.nes build/mame-runtime/web/game.lbl
+node tests/nes/jsnes-campaign.mjs build/mame-runtime/web/game.nes build/mame-runtime/web/game.lbl solo coop loop
+node tests/nes/browser-ending.cjs http://127.0.0.1:8765/ build/mame-runtime/web/game.lbl build/web-observations
 ```
+
+五条结局路径共 830 个事件。电视端继续严格对照全部字段。Web 的帧号、事件、顺序和值必须完全一致，时间戳允许相差 128 个 CPU 周期，同一 APU 寄存器相邻两次写入的间隔误差上限为 6 个周期。
 
 **Android TV**。电视安装包面向 Android TV 14 及以上的 32 位 ARM 电视。API 34 电视模拟器通过 ARM 转译运行同一个安装包。构建时核对 v2 签名、原生库 ABI 和卡带摘要。设备测试通过两支独立的虚拟手柄操作已安装的 APK，记录屏幕、回退后的移动、重新启动后的读档及 PCM。运行需要已经完成启动并可通过 ADB 连接的电视模拟器。[设备测试](../../tests/nes/television.py)
 

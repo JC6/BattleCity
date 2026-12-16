@@ -1,8 +1,8 @@
-# Battle City MAME runtime
+# Battle City runtimes
 
-The target is the English Battle City game in Nintendo Switch NAMCO MUSEUM ARCHIVES Vol 2. This runtime builds a Nintendo Entertainment System subtarget from MAME commit `ce8812e6a1dcafc97fbafc6d48b0c8184984845f`. The default build runs the playable game in `runtime/cartridge/`. Both platforms build the same iNES file. See the [game controls, reference comparison and acceptance results](cartridge/README.md).
+The target is the English Battle City game in Nintendo Switch NAMCO MUSEUM ARCHIVES Vol 2. Web uses JSNES 3.1.0. Android TV builds the NES subtarget from MAME commit `ce8812e6a1dcafc97fbafc6d48b0c8184984845f`. The default build runs the playable game in `runtime/cartridge/`. Both platforms build the same iNES file. See the [game controls, reference comparison and acceptance results](cartridge/README.md).
 
-The upstream GitHub counts checked on 2026-11-23 were 10,738 for MAME, 2,714 for cc65, 17,054 for SDL and 27,793 for Emscripten. Gradle had 18,941, Playwright had 100,823 and FFmpeg had 67,987. FFmpeg is used for the independent Switch screenshot comparison. [MAME](https://github.com/mamedev/mame) · [cc65](https://github.com/cc65/cc65) · [SDL](https://github.com/libsdl-org/SDL) · [Emscripten](https://github.com/emscripten-core/emscripten) · [Gradle](https://github.com/gradle/gradle) · [Playwright](https://github.com/microsoft/playwright) · [FFmpeg](https://github.com/FFmpeg/FFmpeg)
+The build uses [JSNES](https://github.com/bfirsh/jsnes), [MAME](https://github.com/mamedev/mame), [cc65](https://github.com/cc65/cc65), [SDL](https://github.com/libsdl-org/SDL) and [Gradle](https://github.com/gradle/gradle). Browser tests use [Playwright](https://github.com/microsoft/playwright). Screenshot comparisons use [FFmpeg](https://github.com/FFmpeg/FFmpeg).
 
 ## Replay check
 
@@ -16,16 +16,17 @@ The cartridge reads both controller ports and programs the pulse channel with fo
 
 ## Target builds
 
-Run from the repository root. Use a build path without spaces for MAME's upstream GNU Make build. Each command checks out the pinned revision into a separate platform build tree. An optional second argument names an iNES cartridge you are entitled to package. The manual **Battle City NES runtime** workflow defaults to the game and uploads the resulting APK or static files. Select `probe` in the workflow or pass `--probe` locally to run the diagnostic cartridge. Building the game requires Python 3 and the cc65 tools (`cc65`, `ca65` and `cl65`) on PATH.
+Run from the repository root. Use a build path without spaces for MAME's upstream GNU Make build. Only Android checks out the pinned MAME revision. An optional second argument names an iNES cartridge you are entitled to package. The manual **Battle City NES runtime** workflow defaults to the game and uploads the resulting APK or static files. Select `probe` in the workflow or pass `--probe` locally to run the diagnostic cartridge. Building the game requires Python 3 and the cc65 tools (`cc65`, `ca65` and `cl65`) on PATH.
 
 ```sh
+npm ci --prefix web --ignore-scripts
 bash tools/build-mame-runtime.sh web
 bash tools/build-mame-runtime.sh android
 ```
 
-Web requires an activated Emscripten 6.0.2 SDK, Python 3.14 for `compression.zstd`, and a native C++ build environment. Serve `build/mame-runtime/web/site/` over HTTPS or HTTP on localhost. Enter activates the canvas and browser audio. The title remains visible until the first rendered frame. Missing files retry automatically after Enter. Enter also retries them manually or reloads the page after an engine abort. Player 1 uses WASD, J and K. Player 2 uses arrows, N and M. Enter and right Shift map to Start and Select. The browser entry mounts IndexedDB-backed storage before starting the core.
+Use Node 24, Python 3 and cc65 for Web. The build combines JSNES, the game cartridge and the player UI into a single content-addressed script. Only the selected background is requested. The build fails if the initial resources total 1,000,000 bytes or more before HTTP compression. It warns above an estimated 500,000 bytes with gzip.
 
-The Web build links the software renderer and packages the cartridge separately. The loader checks SHA-256 digests and streams independent Zstandard blocks into the WebAssembly compiler using a decoder built from MAME's bundled sources. Deploy the entire site together. Keep `index.html` and `offline.js` revalidatable. Files under `core/` have content hashes and can be cached indefinitely. With Cache Storage and service workers available, a refresh reuses completed files and the last complete release can open offline. Other wallpapers load on selection. Run `node tests/nes/browser-download.cjs build/mame-runtime/web/site` with the Web Playwright dependencies installed to exercise these paths.
+Serve `build/mame-runtime/web/site/` over HTTPS or localhost. Revalidate `index.html` and `offline.js`, and allow long-term caching of `core/`. The service worker verifies the complete release before activating. A running tab keeps its current version until closed. Run `node tests/nes/browser-download.cjs build/mame-runtime/web/site` for the cold transfer budget, retries, storage restrictions, offline launch and atomic update checks.
 
 The browser scales the 320×240 game canvas to the viewport. The system menu renders at the physical pixel size of its visible 16:9 area and follows window resizing while open. On a Windows machine with Edge and the project’s Playwright dependency installed, run `node tests/nes/browser-clock.cjs http://127.0.0.1:8765/ msedge` against the served game. Keep the test window in the foreground to measure frame delivery and audio continuity.
 
@@ -42,35 +43,22 @@ Esc on a keyboard or the left shoulder button on a gamepad opens the shared Syst
 
 Controller Settings shows the two keyboard ports on Web and assigned, connected players on TV. A complete gamepad or a pair of Joy-Con controllers can join a free TV port by holding L and R together. Neither shoulder reaches the game until both are released. Bluetooth pairing stays in Android settings. After a focus loss, release the controls and press Enter or P1 Start. After a disconnect, use the reconnected player’s Start button.
 
-Save slots live under a directory named for the SHA-256 digest of the cartridge. Each slot is written to a temporary file before replacement. The browser serializes IndexedDB writes and flushes again when saves overlap. Storage errors go to the console. Hold and save operations do not draw overlays. Browser keyboard startup, changing NES pixels, independent controller tones, rewind and persistent save/load can be checked with the existing Web Playwright dependencies:
+A SHA-256 digest of the game cartridge identifies the save slots. TV replaces save files atomically. Web stores each snapshot, preview and protection flag in one IndexedDB transaction. Web saves use JSNES state and are incompatible with earlier MAME browser saves.
 
-```sh
-node tests/nes/browser.cjs http://127.0.0.1:8765/
-```
+## Browser diagnostics
 
-## Diagnostic build results, 2026-11-21
-
-| Artifact | SHA-256 |
-| --- | --- |
-| Web package built with `--probe` | `271510104a43ff9711f83ef45aded78369f268a3890106d3ceaec1c4de271734` |
-| APK built with `--probe` | `583cb3d7b2e58ae771c4586b5f0ea8a9d8c41b72448cd975a4807af0977a890a` |
-| Diagnostic cartridge | `bdb37899de7faaf640c43c46aff0a50a6173afa3348947d8a94b9a874bedc36a` |
-
-Serve the extracted site or the build output and open its local address:
+Build the separate test ROM with `bash tools/build-mame-runtime.sh web --probe`. Serve the extracted site in a separate terminal.
 
 ```sh
 python3 -m http.server 8000 --bind 127.0.0.1 --directory build/mame-runtime/web/site
 ```
 
-Chromium 153.0.8010.12 and WebKit 26.6 on Linux passed keyboard startup, changing NES pixels, four PCM pitches selected independently by the two players, menu rewind followed by new input, save, refresh and load. The browser test measures PCM at the Web Audio backend input and checks the audio context is running.
-
-The 120-frame trace has SHA-256 `4c3f9d1aadba3e6c1501fa1c5063064360365a47d944936f40388639f90a83bd` on both the Linux MAME 0.285 reference and the pinned WebAssembly core. Chromium verified in-process and fresh-page restores against that trace. To repeat the trace test on the built site:
+Use the installed Playwright browsers to test both controller ports, PCM tones, rewind, persistence and 120 frames of RAM, picture and audio after warm and cold restores.
 
 ```sh
+node tests/nes/browser.cjs http://127.0.0.1:8000/
 node tests/nes/browser-replay.cjs http://127.0.0.1:8000/
 ```
-
-In a disposable Chromium profile, a simulated IndexedDB flush failure preserved the previous committed slot byte-for-byte after restart. An invalid in-memory slot header did not report a successful load, and the intact persistent slot loaded on restart.
 
 ## Playable Android TV build
 

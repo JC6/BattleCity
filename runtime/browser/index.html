@@ -12,420 +12,124 @@ main[data-wallpaper="1"]{background-image:url("battle_stars.jpg")}main[data-wall
 canvas{position:absolute;inset:0;width:100%;height:100%;transform:scaleY(1.07142857);outline:0;image-rendering:pixelated}
 #title{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
 </style><main><div id="display"><canvas width="320" height="240" hidden id="canvas" tabindex="0"></canvas><img id="title" alt="Battle City" src="@TITLE_PNG@"></div></main>
-<script type="application/json" id="core-manifest">@CORE_MANIFEST@</script>
 <script>
 if (/^zh(?:-|$)/i.test(navigator.language)) document.title = "坦克大战";
-const screenElement = document.querySelector("canvas");
-// SDL replaces the whole frame. Let the browser use an opaque, low-latency surface.
-screenElement.getContext("2d", {alpha: false, desynchronized: true});
-let startup = "idle";
-function ready() {
-  // MAME calls ready before its first SDL software frame reaches the canvas.
-  function showFrame() {
-    if (startup !== "loading") return;
-    const pixels = Module.SDL3?.image?.data;
-    if (!pixels?.some((value, index) => index % 4 !== 3 && value > 0)) {
-      requestAnimationFrame(showFrame);
-      return;
-    }
-    document.getElementById("title").hidden = true;
-    startup = "running";
-    if (navigator.onLine)
-      setTimeout(() => checkUpdate().catch(error => console.warn("Update deferred", error)), 0);
-  }
-  requestAnimationFrame(showFrame);
+const digest = "@BUNDLE_HASH@";
+const bundle = "core/" + digest + ".js";
+const cacheName = "battlecity-" + new URL(".", location.href).pathname + "-" + digest;
+const title = document.getElementById("title");
+let game, context, pending, started = false, enterHeld = false, retry, failures = 0;
+for (const [key, node, attr] of [["display","#display","mode"],["wallpaper","main","wallpaper"],["picture","canvas","picture"]]) {
+    try {
+        const value = localStorage.getItem("battlecity-" + key);
+        if (/^[0-3]$/.test(value)) document.querySelector(node).dataset[attr] = value;
+    } catch {}
 }
-var Module = {
-  screenMode(requested) {
-    const display = document.getElementById("display");
-    if (requested >= 0 && requested <= 3) {
-      display.dataset.mode = String(requested);
-      try { localStorage.setItem("battlecity-display", String(requested)); } catch {}
+
+async function valid(bytes) {
+    if (bytes.length !== @BUNDLE_SIZE@) return false;
+    if (!crypto.subtle) return true; // Plain HTTP on a LAN has no persistent offline cache.
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    return Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") === digest;
+}
+
+async function download() {
+    let cache;
+    try {
+        cache = await caches.open(cacheName);
+        const saved = await cache.match(bundle);
+        if (saved) {
+            const bytes = new Uint8Array(await saved.arrayBuffer());
+            if (await valid(bytes)) return bytes;
+            await cache.delete(bundle);
+        }
+    } catch {} // Site storage may be unavailable.
+    const controller = new AbortController();
+    let timer;
+    function progress() {
+        clearTimeout(timer);
+        timer = setTimeout(() => controller.abort(), 20000);
     }
-    return Number(display.dataset.mode || 0);
-  },
-  pictureMode(requested) {
-    if (requested >= 0 && requested <= 3) {
-      screenElement.dataset.picture = String(requested);
-      try { localStorage.setItem("battlecity-picture", String(requested)); } catch {}
+    let bytes;
+    try {
+        progress();
+        const response = await fetch(bundle, {signal:controller.signal, cache:failures ? "reload" : "default"});
+        if (response.status !== 200) throw Error("HTTP " + response.status);
+        bytes = new Uint8Array(@BUNDLE_SIZE@);
+        const reader = response.body.getReader();
+        let pos = 0;
+        for (;;) {
+            const {value, done} = await reader.read();
+            if (done) break;
+            progress();
+            bytes.set(value, pos);
+            pos += value.length;
+        }
+        if (pos !== bytes.length || !await valid(bytes)) throw Error("Invalid game bundle");
+    } finally { clearTimeout(timer); }
+    if (cache) await cache.put(bundle, new Response(bytes)).catch(() => {});
+    return bytes;
+}
+
+async function load() {
+    const bytes = await download();
+    const url = URL.createObjectURL(new Blob([bytes], {type:"text/javascript"}));
+    try {
+        const runtime = await import(url);
+        try {
+            navigator.serviceWorker?.register("offline.js").catch(error => console.warn("Offline cache",error));
+        } catch {}
+        return runtime;
     }
-    const mode = Number(screenElement.dataset.picture || 0);
-    screenElement.style.imageRendering = mode & 1 ? "auto" : "pixelated";
-    return mode;
-  },
-  wallpaperMode(requested) {
-    const surround = document.querySelector("main");
-    if (Number.isInteger(requested) && requested >= 0 && requested <= 3) {
-      surround.dataset.wallpaper = String(requested);
-      try { localStorage.setItem("battlecity-wallpaper", String(requested)); } catch {}
-      cacheWallpaper(requested);
-    }
-    return Number(surround.dataset.wallpaper || 0);
-  },
-  canvas: screenElement,
-  arguments: ["nes","-uifont","battlecity-regular","-nokeepaspect","-window","-nomaximize","-resolution0","320x240","-nothrottle","-nomouse","-cart","/game.nes","-video","soft","-sound","js","-ctrlrpath","/","-ctrlr","keyboard","-rewind",
-              "-state_directory","/local/states/@CARTRIDGE_SHA256@","-cfg_directory","/local/cfg","-skip_gameinfo"],
-  onAbort(error) {
-    console.error("Game engine stopped", error);
-    startup = "failed";
-    Module.clearGameAudio?.();
-    document.getElementById("title").hidden = false;
-  }
-};
-try {
-  const picture = Number(localStorage.getItem("battlecity-picture"));
-  if (Number.isInteger(picture) && picture >= 0 && picture <= 3)
-    screenElement.dataset.picture = String(picture);
-  const wallpaper = Number(localStorage.getItem("battlecity-wallpaper"));
-  if (Number.isInteger(wallpaper) && wallpaper >= 0 && wallpaper <= 3)
-    document.querySelector("main").dataset.wallpaper = String(wallpaper);
-  const saved = Number(localStorage.getItem("battlecity-display"));
-  if (Number.isInteger(saved) && saved >= 0 && saved <= 3)
-    document.getElementById("display").dataset.mode = String(saved);
-} catch {}
-const heldKeys = new Map();
-const releasedOnBlur = new Set();
-let swallowEnter = false;
+    finally { URL.revokeObjectURL(url); }
+}
+
+function preload() {
+    if (game) return;
+    clearTimeout(retry);
+    if (!pending) pending = load().catch(error => {
+        pending = null;
+        console.warn("Game download", error);
+        if (failures++ < 4) retry = setTimeout(preload, 500 * 2 ** failures);
+    });
+    if (started) pending.then(runtime => {
+        if (!runtime || game) return;
+        game = new runtime.Game(context);
+        game.run();
+    }).catch(error => {
+        console.error(error);
+        started = false;
+        game = pending = null;
+    });
+}
+
+window.addEventListener("keydown", event => {
+    if (event.code === "Enter" && (!game || enterHeld)) {
+        event.preventDefault();
+        if (event.repeat || enterHeld) return;
+        enterHeld = started = true;
+        if (window.AudioContext) {
+            try {
+                context ??= new AudioContext();
+                context.resume().catch(console.warn);
+            } catch (error) { console.warn("Audio unavailable", error); }
+        }
+        preload();
+    } else game?.key(event, true);
+});
+window.addEventListener("keyup", event => {
+    if (event.code === "Enter") enterHeld = false;
+    game?.key(event, false);
+});
+window.addEventListener("online", () => { failures = 0; preload(); });
 function interrupt() {
-  swallowEnter = false;
-  Module.clearGameAudio?.();
-  if (!Module.activePlayers && !Module.hostHold) return;
-  // SDL may miss the physical keyup when it happens in another window.
-  // Deliver releases now and discard repeats from keys still physically held.
-  for (const [code, key] of [...heldKeys]) {
-    screenElement.dispatchEvent(new KeyboardEvent("keyup", {...key, bubbles:true}));
-    releasedOnBlur.add(code);
-  }
-  if (Module.hostHold) return;
-  Module.hostHold = true;
-  Module.gameAudioContext?.suspend().catch(() => {});
+    enterHeld = false;
+    game?.interrupt();
 }
 window.addEventListener("blur", interrupt);
-document.addEventListener("visibilitychange", () => { if (document.hidden) interrupt(); });
-window.addEventListener("keydown", event => {
-  const enter = event.code === "Enter";
-  const key = {key:event.key, code:event.code, keyCode:event.keyCode, location:event.location};
-  if (releasedOnBlur.has(event.code)) {
-    if (event.repeat) { event.preventDefault(); event.stopImmediatePropagation(); return; }
-    releasedOnBlur.delete(event.code);
-  }
-  if (startup !== "running") {
-    if (!enter) return;
-    event.preventDefault(); event.stopImmediatePropagation();
-    if (!event.repeat && !swallowEnter) {
-      swallowEnter = true;
-      if (startup === "failed") location.reload(); // A partially started Wasm runtime cannot be reused.
-      else if (startup === "idle") startGame().catch(Module.onAbort);
-    }
-    return;
-  }
-  if ((enter && swallowEnter) || Module.hostHold) {
-    event.preventDefault(); event.stopImmediatePropagation();
-    if (enter && !swallowEnter && !event.repeat && !heldKeys.size && !document.hidden && document.hasFocus()) {
-      swallowEnter = true;
-      Module.hostHold = false;
-      Module.clockVisibilityChanged = true;
-      Module.gameAudioContext?.resume().catch(console.error);
-    } else if (!enter) heldKeys.set(event.code, key);
-    return;
-  }
-  if (!event.metaKey && !event.ctrlKey && !event.altKey)
-    heldKeys.set(event.code, key);
-}, true);
-window.addEventListener("keyup", event => {
-  heldKeys.delete(event.code);
-  releasedOnBlur.delete(event.code);
-  if (event.code === "Enter" && swallowEnter) {
-    event.preventDefault(); event.stopImmediatePropagation(); swallowEnter = false;
-  }
-}, true);
-const manifest = document.getElementById("core-manifest").textContent;
-const core = JSON.parse(manifest);
-function asset({hash, size}, extension) {
-  return {hash, size, url: `core/${hash}.${extension}`, bytes: null, attempts: 0};
-}
-function releaseFiles(data) {
-  return [asset(data.decoder, "wasm"), ...data.parts.map(part => asset(part, "bin")),
-          asset(data.cartridge, "nes"), asset(data.script, "js")];
-}
-const files = releaseFiles(core);
-const decoder = files[0], cartridge = files.at(-2), engine = files.at(-1);
-const parts = files.slice(1, -2);
-
-// Compile each verified prefix while the remainder is still on the wire.
-let stream, nextPart = 0;
-const blocks = new ReadableStream({start(controller) { stream = controller; }});
-const compiled = WebAssembly.compileStreaming(new Response(blocks, {headers: {"Content-Type": "application/wasm"}}));
-compiled.catch(() => {}); // startGame reports compilation errors on Enter.
-
-// The decoder has a fixed memory budget. Copy only the decoded bytes into
-// the compiler stream so the next block can reuse both buffers.
-async function makeDecoder(bytes) {
-  const {instance} = await WebAssembly.instantiate(bytes);
-  const zstd = instance.exports;
-  zstd._initialize();
-  const input = zstd.malloc(Math.max(...core.parts.map(part => part.size)));
-  const output = zstd.malloc(core.partSize);
-  if (!input || !output) throw new Error("No decompression buffer");
-  const heap = new Uint8Array(zstd.memory.buffer);
-  return (data, remaining) => {
-    heap.set(data, input);
-    const count = zstd.ZSTD_decompress(output, core.partSize, input, data.length);
-    if (count !== Math.min(remaining, core.partSize)) throw new Error("Invalid engine block");
-    return heap.slice(output, output + count);
-  };
-}
-let decode;
-function compileAvailable() {
-  while (decode && parts[nextPart]?.bytes) {
-    stream.enqueue(decode(parts[nextPart].bytes, core.size - nextPart * core.partSize));
-    if (++nextPart === parts.length) {
-      stream.close();
-      decode = null;
-    }
-  }
-}
-
-const cacheName = "battlecity-" + new URL(".", location.href).pathname;
-async function openCache() {
-  try { return await caches.open(cacheName); }
-  catch { return null; } // Storage can be disabled independently of networking.
-}
-const cacheReady = openCache();
-function cacheWallpaper(mode) {
-  const name = [null, "battle_stars.jpg", "battle_symbols.jpg"][mode];
-  if (name) cacheReady.then(async cache => {
-    if (cache && !await cache.match(name)) await cache.add(new Request(name, {cache:"force-cache"}));
-  }).catch(() => {});
-}
-cacheWallpaper(Module.wallpaperMode(-1));
-async function valid(file, bytes) {
-  if (bytes.length !== file.size) return false;
-  if (!window.crypto?.subtle) return true;
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") === file.hash;
-}
-// Only the opaque .bin files have a one-to-one mapping between the HTTP
-// representation and the bytes delivered by fetch. JS/Wasm can be gzip encoded.
-async function fetchBytes(file, cache) {
-  const partial = file.url.endsWith(".bin") ? file.url + "?partial" : null;
-  const bytes = new Uint8Array(file.size);
-  if (partial && cache && !file.attempts) {
-    try {
-      const saved = await cache.match(partial);
-      if (saved) file.prefix = new Uint8Array(await saved.arrayBuffer());
-    } catch {} // A failed partial read still allows a full GET.
-  }
-  let received = 0;
-  if (file.prefix && file.prefix.length < file.size) {
-    bytes.set(file.prefix);
-    received = file.prefix.length;
-  }
-  const controller = new AbortController();
-  const retrying = file.attempts++ > 0;
-  const timeout = retrying ? 40000 : 20000;
-  let timer;
-  function resetTimeout() {
-    clearTimeout(timer);
-    timer = setTimeout(() => controller.abort(new DOMException("Download stalled", "TimeoutError")), timeout);
-  }
-  resetTimeout();
-  try {
-    const response = await fetch(file.url, {
-      signal: controller.signal, cache: retrying || received ? "reload" : "default",
-      headers: received ? {Range: "bytes=" + received + "-"} : {}
-    });
-    if (response.status === 206) {
-      const range = `bytes ${received}-${file.size - 1}/${file.size}`;
-      if (!received || response.headers.get("Content-Range") !== range || response.headers.has("Content-Encoding")) {
-        received = 0;
-        throw new Error("Invalid partial response");
-      }
-    } else if (response.status === 200) {
-      received = 0; // The server ignored Range. Replace the entire prefix.
-    } else {
-      if (response.status === 416) received = 0;
-      throw new Error(`HTTP ${response.status}`);
-    }
-    const reader = response.body.getReader();
-    for (;;) {
-      const {done, value} = await reader.read();
-      if (done) break;
-      if (!value.length) continue;
-      resetTimeout();
-      if (received + value.length > file.size) {
-        received = 0;
-        throw new Error("Oversized response");
-      }
-      bytes.set(value, received);
-      received += value.length;
-    }
-    if (received !== file.size || !await valid(file, bytes)) throw new Error("Invalid download");
-    return bytes;
-  } catch (error) {
-    if (controller.signal.aborted) throw controller.signal.reason;
-    controller.abort();
-    throw error;
-  } finally {
-    clearTimeout(timer);
-    if (partial) {
-      const hadPrefix = !!file.prefix;
-      file.prefix = received && received < file.size ? bytes.subarray(0, received) : null;
-      if (cache && file.prefix) await cache.put(partial, new Response(file.prefix)).catch(() => {});
-      else if (cache && hadPrefix) await cache.delete(partial).catch(() => {});
-    }
-  }
-}
-async function loadFile(file) {
-  const cache = await cacheReady;
-  if (cache && !file.attempts) {
-    try {
-      const saved = await cache.match(file.url);
-      if (saved) {
-        const bytes = new Uint8Array(await saved.arrayBuffer());
-        if (await valid(file, bytes)) return bytes;
-        await cache.delete(file.url);
-      }
-    } catch {} // Try HTTP even if this cache entry is unreadable.
-  }
-  const bytes = await fetchBytes(file, cache);
-  if (cache) await cache.put(file.url, new Response(bytes)).catch(() => {});
-  return bytes;
-}
-
-// Publish the launcher last. A quota failure or interrupted upgrade must
-// never replace the last complete release with a partially downloaded one.
-const index = new URL("index.html", location.href);
-const launcher = index.href + "?offline";
-async function publish(cache, page, assets) {
-  const stored = new Set((await cache.keys()).map(request => request.url));
-  if (!assets.every(f => stored.has(new URL(f.url, index).href))) return;
-  const surround = new Request("battle_surround.jpg", {cache: "force-cache"});
-  if (!await cache.match(surround)) await cache.add(surround);
-  await cache.put(launcher, page);
-}
-async function keepOffline() {
-  const cache = await cacheReady;
-  if (!cache || !("serviceWorker" in navigator)) return;
-  if (!await cache.match(launcher)) {
-    const page = await fetch(location.href, {cache: "force-cache"});
-    if (!page.ok || !(await page.clone().text()).includes(manifest)) return;
-    await publish(cache, page, files);
-  }
-  if (!navigator.serviceWorker.controller) await navigator.serviceWorker.register("offline.js");
-}
-
-async function checkUpdate() {
-  const cache = await cacheReady;
-  if (!cache || !navigator.serviceWorker?.controller) return;
-  // Two open tabs must not prune each other's staged release.
-  if (navigator.locks) return navigator.locks.request(cacheName, {ifAvailable: true},
-    lock => lock && updateCache(cache));
-  return updateCache(cache);
-}
-async function updateCache(cache) {
-  const saved = await cache.match(launcher);
-  if (!saved || !(await saved.text()).includes(manifest)) return;
-  const page = await fetch(index, {cache: "no-cache"});
-  if (!page.ok || page.redirected) return;
-  const html = await page.clone().text();
-  const next = html.match(/<script type="application\/json" id="core-manifest">([^<]+)</)?.[1];
-  if (!next) return;
-  if (next !== manifest) {
-    const update = releaseFiles(JSON.parse(next));
-    // Only one background download at a time during live gameplay.
-    for (const file of update) await loadFile(file);
-    await publish(cache, page, update);
-    return;
-  }
-  // Reclaim old files on a subsequent launch, after the new core has booted.
-  const prefix = new URL("core/", index).href;
-  const current = new Set(files.map(f => new URL(f.url, index).href));
-  for (const request of await cache.keys()) {
-    if (request.url.startsWith(prefix) && !request.url.endsWith("?partial") && !current.has(request.url))
-      await cache.delete(request);
-  }
-}
-
-let downloads;
-function downloadCore() {
-  if (downloads) return downloads;
-  const pending = files.filter(file => !file.bytes);
-  const active = new Set();
-  let limit = 3, successes = 0;
-  async function download(file) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        file.bytes = await loadFile(file);
-        if (++successes >= 2 && limit < 3) { limit++; successes = 0; }
-        break;
-      } catch (error) {
-        if (error.name === "TimeoutError") { limit = Math.max(1, limit - 1); successes = 0; }
-        console.warn("Game download", file.hash, error);
-      }
-    }
-    if (file === decoder && file.bytes) decode = await makeDecoder(file.bytes);
-    compileAvailable();
-  }
-  async function run() {
-    while (pending.length || active.size) {
-      while (pending.length && active.size < limit) {
-        const task = download(pending.shift()).finally(() => active.delete(task));
-        active.add(task);
-      }
-      await Promise.race(active);
-    }
-    if (!files.every(file => file.bytes)) {
-      downloads = null;
-      return false;
-    }
-    await compiled;
-    keepOffline().catch(error => console.warn("Offline cache unavailable", error));
-    return true;
-  }
-  downloads = run();
-  return downloads;
-}
-downloadCore().catch(Module.onAbort);
-
-let retry, retries = 0;
-function retryStart() {
-  if (startup === "idle") startGame().catch(Module.onAbort);
-}
-window.addEventListener("online", () => {
-  if (retries) { retries = 0; retryStart(); }
-  else if (startup === "idle") downloadCore().catch(Module.onAbort);
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden) interrupt();
+    else if (game && !game.hostHold) game.syncClock();
 });
-async function startGame() {
-  clearTimeout(retry);
-  retry = null;
-  startup = "loading";
-  const Audio = window.AudioContext || window.webkitAudioContext;
-  if (Audio && !Module.gameAudioContext) {
-    Module.gameAudioContext = new Audio();
-    Module.arguments.push("-samplerate", String(Module.gameAudioContext.sampleRate));
-  }
-  Module.gameAudioContext?.resume().catch(console.error);
-  screenElement.hidden = false;
-  screenElement.focus();
-  if (!await downloadCore()) {
-    startup = "idle";
-    if (retries < 3) retry = setTimeout(retryStart, 1000 * 2 ** retries++);
-    return;
-  }
-  const module = await compiled;
-  Module.instantiateWasm = async (imports, receive) => {
-    try { receive(await WebAssembly.instantiate(module, imports), module); }
-    catch (error) { Module.onAbort(error); }
-  };
-  Module.cartridge = cartridge.bytes;
-  const script = document.createElement("script");
-  script.src = URL.createObjectURL(new Blob([engine.bytes], {type: "text/javascript"}));
-  script.onload = script.onerror = event => {
-    URL.revokeObjectURL(script.src);
-    if (event.type === "error") Module.onAbort("Failed to load the engine");
-  };
-  for (const file of files) file.bytes = null;
-  document.head.appendChild(script);
-}
+preload();
 </script></html>

@@ -23,12 +23,11 @@ for (const drift of [0, -.005, .005, -.008, .008]) {
             }
         })
     };
-    const window = {};
-    vm.runInNewContext(sink, {window, Module:{gameAudioContext:context}, HEAP16:new Int16Array(4),
-        document:{getElementById: () => ({dataset:{}})}});
+    const sound = vm.runInNewContext(sink + '\nnew Sound(context)', {context});
     for (let i=0; i<4500; i++) {
         context.currentTime = i * .02 * (1 + drift);
-        window.jsmame_stream_sink_update(0, 2);
+        sound.sample(0,0);
+        sound.sample(0,0);
     }
     assert.equal(blocks, 4500, 'skipped audio at drift ' + drift);
 }

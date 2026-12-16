@@ -1,17 +1,3 @@
---- a/src/emu/machine.cpp
-+++ b/src/emu/machine.cpp
-@@ -787,5 +787,10 @@
- bool running_machine::rewind_step()
- {
--	return m_save.rewind()->step();
-+	bool const loaded = m_save.rewind()->step();
-+#ifdef __EMSCRIPTEN__
-+	if (loaded)
-+		EM_ASM({ Module.clearGameAudio(); });
-+#endif
-+	return loaded;
- }
- 
 --- a/src/osd/modules/input/input_sdl3.cpp
 +++ b/src/osd/modules/input/input_sdl3.cpp
 @@ -1636,4 +1636,5 @@
