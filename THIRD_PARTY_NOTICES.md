@@ -1,9 +1,7 @@
 # Third-party notices
 
-Battle City (1985) is a NAMCO title. The target presentation is Battle City in the English Switch release of NAMCO MUSEUM ARCHIVES Volume 2. The cartridge includes a local transcription of the stage, sound and pixel data. [Nintendo listing](https://www.nintendo.com/en-gb/Games/Nintendo-Switch-download-software/NAMCO-MUSEUM-ARCHIVES-Volume-2-1800373.html) · [Battle City disassembly](https://github.com/cyneprepou4uk/NES-Games-Disassembly/tree/main/Battle%20City)
+Battle City (1985) is a NAMCO title. This project builds its game data from the existing local transcriptions. [Game and data provenance](core/NOTICE) · [Historical reference](https://github.com/cyneprepou4uk/NES-Games-Disassembly/tree/main/Battle%20City)
 
-The Android TV package includes the MAME license files. Both releases include the cartridge notice covering cc65 and the menu font license. [MAME](https://github.com/mamedev/mame) · [Cartridge notice](runtime/cartridge/NOTICE) · [Menu font license](runtime/Menu-Font-LICENSE.txt)
+The bitmap menu font is derived from Lato Regular. Its [license](runtime/Menu-Font-LICENSE.txt) is distributed with the [project license](LICENSE) and the game notice in both packages.
 
-The Web package includes [JSNES 3.1.0](https://github.com/bfirsh/jsnes). Its Apache 2.0 license is in `licenses/jsnes/LICENSE`.
-
-The Chinese launcher banner uses rendered WenQuanYi Zen Hei glyphs. [WenQuanYi Zen Hei](https://wenq.org/wqy2/index.cgi?ZenHei)
+[Acceptance records](tests/fixtures/README.md) include historic measurements, source references and comparison data. They are used only in tests.

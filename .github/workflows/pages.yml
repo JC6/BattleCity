@@ -1,57 +1,98 @@
-name: BattleCity Web
+name: BattleCity
 
 on:
   push:
-    branches: [master, 'validation/switch-parity-*']
+    branches: [master]
   pull_request:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified Web build to GitHub Pages
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: pages-${{ github.ref }}
+  group: battlecity-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
-  runtime:
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/mame-runtime.yml
-
-  acceptance:
-    needs: runtime
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/switch-acceptance.yml
-    with:
-      tested: ${{ format('{0}', github.run_id) }}
-
   build:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
-    needs: acceptance
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      pages: read
+    env:
+      WASM_CLANG: /usr/bin/clang++-18
+      PACKAGE: build/battlecity/2.2.0
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install build and test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang-18 lld-18 ffmpeg
+          npm ci --prefix web --ignore-scripts
+          web/node_modules/.bin/playwright install --with-deps chromium webkit
+      - name: Check the core and package Web
+        run: |
+          bash tools/build.sh test | tee build-test.log
+          bash tools/build.sh web | tee build-web.log
+          unzip -q "$PACKAGE/BattleCity-Web.zip" -d build/site
+        shell: bash
+      - name: Test keyboard, audio, saves and offline restart
+        run: |
+          node web/smoke.cjs build/site build/chromium chromium
+          node web/smoke.cjs build/site build speed
+          node web/smoke.cjs build/site build/webkit webkit
+          python3 -m http.server 8975 --directory build/site --bind 127.0.0.1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          node web/menu.cjs http://127.0.0.1:8975/ build/menus
+          python3 tests/menu.py build/menus
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.9.3'
+          cache-provider: basic
+      - name: Test controllers and build Android TV
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;36.0.0" "ndk;28.2.13676358"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          bash tools/build.sh android
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$PACKAGE/BattleCity.apk"
+          python3 tools/report.py "$PACKAGE" build runtime/android/build/test-results/testDebugUnitTest build-test.log
+      - uses: actions/upload-artifact@v7
         with:
           name: game-web
-          path: package
-      - run: unzip -q package/BattleCity-Web.zip -d site
-      - uses: actions/configure-pages@v6
-      - uses: actions/upload-pages-artifact@v5
+          path: ${{ env.PACKAGE }}/BattleCity-Web.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
         with:
-          path: site
+          name: game-tv-armeabi-v7a
+          path: ${{ env.PACKAGE }}/BattleCity.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: acceptance
+          path: ${{ env.PACKAGE }}/Acceptance.html
+          if-no-files-found: error
+      - if: inputs.publish && github.ref == 'refs/heads/master'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: build/site
 
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
     needs: build
-    runs-on: ubuntu-latest
+    if: inputs.publish && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
     permissions:
       pages: write
       id-token: write
@@ -59,6 +100,5 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Deploy
-        id: deployment
+      - id: deployment
         uses: actions/deploy-pages@v5

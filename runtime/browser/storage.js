@@ -1,9 +1,9 @@
 // A transaction replaces the snapshot, preview and lock flag together.
 class Slots {
-    constructor(identity) {
+    constructor() {
         this.cards = Array(4).fill(null);
         this.ready = new Promise((resolve, reject) => {
-            const open = indexedDB.open('battlecity-jsnes-' + identity, 1);
+            const open = indexedDB.open('battlecity-native', 1);
             open.onupgradeneeded = () => open.result.createObjectStore('slots');
             open.onerror = () => reject(open.error);
             open.onsuccess = () => {

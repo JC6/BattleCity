@@ -8,14 +8,13 @@ main[data-wallpaper="1"]{background-image:url("battle_stars.jpg")}main[data-wall
 #display[data-mode="2"]{aspect-ratio:256/224;width:min(100vw,94.85714vh)}
 #display[data-mode="3"]{width:100vw;height:100vh}
 #display[data-menu="1"]{width:min(100vw,177.7778vh);height:auto;aspect-ratio:16/9}
-#display[data-menu="1"] canvas{transform:none}
-canvas{position:absolute;inset:0;width:100%;height:100%;transform:scaleY(1.07142857);outline:0;image-rendering:pixelated}
+canvas{position:absolute;inset:0;width:100%;height:100%;outline:0;image-rendering:pixelated}
 #title{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
-</style><main><div id="display"><canvas width="320" height="240" hidden id="canvas" tabindex="0"></canvas><img id="title" alt="Battle City" src="@TITLE_PNG@"></div></main>
+</style><main><div id="display"><canvas width="256" height="224" hidden id="canvas" tabindex="0"></canvas><img id="title" alt="Battle City" src="@TITLE_PNG@"></div></main>
 <script>
 if (/^zh(?:-|$)/i.test(navigator.language)) document.title = "坦克大战";
 const digest = "@BUNDLE_HASH@";
-const bundle = "core/" + digest + ".js";
+const bundle = "core/" + digest + ".bin";
 const cacheName = "battlecity-" + new URL(".", location.href).pathname + "-" + digest;
 const title = document.getElementById("title");
 let game, context, pending, started = false, enterHeld = false, retry, failures = 0;
@@ -73,9 +72,18 @@ async function download() {
 
 async function load() {
     const bytes = await download();
-    const url = URL.createObjectURL(new Blob([bytes], {type:"text/javascript"}));
+    const header = new DataView(bytes.buffer).getUint32(0,true);
+    const sizes = JSON.parse(new TextDecoder().decode(bytes.subarray(4,4+header)));
+    let offset = 4 + header;
+    const files = {};
+    for (const [name,size] of Object.entries(sizes)) {
+        files[name] = bytes.slice(offset,offset+size);
+        offset += size;
+    }
+    const url = URL.createObjectURL(new Blob([files.js], {type:"text/javascript"}));
     try {
         const runtime = await import(url);
+        await runtime.prepare(files);
         try {
             navigator.serviceWorker?.register("offline.js").catch(error => console.warn("Offline cache",error));
         } catch {}

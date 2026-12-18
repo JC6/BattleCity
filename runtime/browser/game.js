@@ -8,25 +8,25 @@ const buttons = {
 export class Game {
     constructor(context) {
         this.sound = new Sound(context);
-        this.slots = new Slots(assets.identity);
+        this.slots = new Slots();
         this.canvas = document.querySelector('canvas');
         this.display = this.canvas.parentElement;
         this.ctx = this.canvas.getContext('2d', {alpha:false, desynchronized:true});
-        this.image = this.ctx.createImageData(320, 240);
-        this.pixels = new Uint32Array(this.image.data.buffer);
         this.held = new Set();
         this.pressed = [0, 0];
         this.hostHold = false;
         this.menu = new Menu(this);
-        this.reset();
+        this.reset(true);
     }
 
-    reset() {
-        this.machine = new Machine(jsnes.NES, decode(assets.rom), {
-            sampleRate: this.sound.context?.sampleRate || 48000,
-            onAudioSample: this.sound.context ? this.sound.sample : null
-        });
-        this.history = [];
+    reset(firstLaunch = false) {
+        this.machine = new Machine(this.sound);
+        // The static title covers the silent, non-interactive power-on fields.
+        // Run them before starting the wall clock only on initial page entry.
+        if (firstLaunch) {
+            while (this.machine.frame < 21) this.machine.api.game_step(0, 0);
+        }
+        this.image = new ImageData(this.machine.video.subarray(8*256*4,232*256*4),256,224);
         this.resume();
     }
 
@@ -40,8 +40,8 @@ export class Game {
         this.pressed.fill(0);
         this.held.clear();
         this.display.dataset.menu = '0';
-        this.canvas.width = 320;
-        this.canvas.height = 240;
+        this.canvas.width = 256;
+        this.canvas.height = 224;
         this.canvas.style.imageRendering = this.preference('picture') & 1 ? 'auto' : 'pixelated';
     }
 
@@ -64,8 +64,7 @@ export class Game {
         this.held.clear();
         this.pressed.fill(0);
         this.sound.clear();
-        const s = assets.session, mem = this.machine.nes.cpu.mem;
-        if (s && (mem[s.demo] || !mem[s.mode] || mem[s.mode] > 8)) return;
+        if (!this.machine.api.game_active()) return;
         this.hostHold = true;
         this.sound.context?.suspend().catch(console.warn);
     }
@@ -88,15 +87,18 @@ export class Game {
             return;
         }
         if (event.repeat) return;
+        const context = this.sound.context;
+        if (context?.state === 'suspended' || context?.state === 'interrupted')
+            context.resume().catch(console.warn);
         if (this.menu.page || code === 'Escape') {
             this.menu.input(code);
             if (this.menu.page) this.held.add(code);
             return;
         }
         if (code === 'KeyR') {
-            if (this.history.length > 1) {
-                this.history.pop();
-                this.restore(this.history.at(-1));
+            if (this.machine.api.game_rewind()) {
+                this.resume();
+                this.paint();
             }
         } else if (buttons[code]) {
             this.held.add(code);
@@ -106,9 +108,10 @@ export class Game {
     }
 
     restore(saved) {
-        this.machine.restore(saved);
+        if (!this.machine.restore(saved)) return false;
         this.resume();
         this.paint();
+        return true;
     }
 
     step() {
@@ -118,27 +121,13 @@ export class Game {
             const button = buttons[code];
             if (button) { one |= button[0]; two |= button[1]; }
         }
-        const m = this.machine;
-        m.step(one, two);
-        if (Math.floor(m.frame / FPS) !== Math.floor((m.frame - 1) / FPS)) {
-            this.history.push(m.snapshot());
-            if (this.history.length > 16) this.history.shift();
-        }
+        this.machine.step(one, two);
     }
 
     paint() {
-        const pixels = this.machine.video;
-        const scan = this.preference('picture') & 2;
-        for (let y = 0; y < 240; ++y) {
-            const dim = scan && (y & 1);
-            for (let x = 0; x < 320; ++x) {
-                const p = pixels[y * 256 + Math.floor(x * .8)];
-                this.pixels[320 * y + x] = 0xff000000 | (dim ?
-                    (((p & 0xff00ff) * 3 >>> 2) & 0xff00ff) | (((p & 0xff00) * 3 >>> 2) & 0xff00) : p);
-            }
-        }
+        this.machine.api.game_framebuffer(this.preference('picture') & 2);
         this.ctx.putImageData(this.image, 0, 0);
-        if (this.canvas.hidden && pixels.some(value => value !== 0)) {
+        if (this.canvas.hidden && this.machine.frame >= 28) {
             this.canvas.hidden = false;
             document.querySelector('#title').hidden = true;
             this.canvas.focus();
@@ -155,7 +144,7 @@ export class Game {
         if (due < 1) return;
         // Bound catch-up work after a long background suspension.
         if (due > FPS) this.origin += (due - 1) * 1000 / FPS;
-        const steps = due > FPS ? 1 : Math.min(due, 5);
+        const steps = due > FPS ? 1 : Math.min(due, 15);
         for (let i = 0; i < steps; i++) this.step();
         this.paint();
     };

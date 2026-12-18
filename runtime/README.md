@@ -1,87 +1,39 @@
-# Battle City runtimes
+# 运行与验证
 
-The target is the English Battle City game in Nintendo Switch NAMCO MUSEUM ARCHIVES Vol 2. Web uses JSNES 3.1.0. Android TV builds the NES subtarget from MAME commit `ce8812e6a1dcafc97fbafc6d48b0c8184984845f`. The default build runs the playable game in `runtime/cartridge/`. Both platforms build the same iNES file. See the [game controls, reference comparison and acceptance results](cartridge/README.md).
+`core/game.h` 定义输入、逐帧更新、图像、音频和快照接口，`core/menu.h` 管理两端共用的菜单状态和布局。`core/assets.py` 将仓库中的地图、图案和声音数据编译为只读数组。Web 与电视都按每秒 39375000 / 655171 帧推进，显示刷新率与游戏时钟分开。
 
-The build uses [JSNES](https://github.com/bfirsh/jsnes), [MAME](https://github.com/mamedev/mame), [cc65](https://github.com/cc65/cc65), [SDL](https://github.com/libsdl-org/SDL) and [Gradle](https://github.com/gradle/gradle). Browser tests use [Playwright](https://github.com/microsoft/playwright). Screenshot comparisons use [FFmpeg](https://github.com/FFmpeg/FFmpeg).
+## 工具
 
-## Replay check
+- 公共构建需要 CMake 3.22 及以上、Ninja 和 Python 3.10 及以上。在仓库根目录运行命令。
+- Web 与主机测试需要 C++17 编译器、支持 wasm32 的 Clang 和配套的 LLD。默认使用 PATH 中的 `clang++`，也可设置 `WASM_CLANG` 为编译器绝对路径。测试使用 Node.js 24。
+- 电视需要 JDK 17、Gradle 9、Android SDK 34、Build Tools 36.0.0 和 NDK 28.2.13676358。设置 `ANDROID_HOME`，如 NDK 单独安装再设置 `ANDROID_NDK_HOME`。可以用 `GRADLE_BIN` 指定 Gradle 可执行文件。
 
-The following command exercises the separate controller and audio diagnostic on Linux with MAME 0.285 installed.
+## 本地构建
 
 ```sh
-SDL_VIDEODRIVER=dummy python3 tests/nes/probe.py /tmp/controller-test.nes --mame /usr/games/mame
+bash tools/build.sh test
+bash tools/build.sh android
+bash tools/build.sh web
+unzip -oq build/battlecity/2.2.0/BattleCity-Web.zip -d build/site
+python3 -m http.server 8975 --bind 127.0.0.1 --directory build/site
 ```
 
-The cartridge reads both controller ports and programs the pulse channel with four distinct frequencies. The test compares each entire 256×240 frame for 120 frames after an in-process load, then repeats in a fresh emulator process using the on-disk state. After each replay, the harness restores the checkpoint again, changes the second controller input and checks that the cartridge receives the new input and displays a different picture. It checks each controller independently, measures four PCM tones and checks that the final tone follows the new second-player input. For this cartridge, restoring a checkpoint three frames before the presentation target lets MAME regenerate the video pipeline. The harness replays the neutral inputs used during those three frames.
+浏览器打开 [本机页面](http://127.0.0.1:8975/)。服务器可为 HTML、JS 与 `.bin` 开启 gzip 或 Brotli。建议每次重新验证 `index.html` 和 `offline.js`，按内容摘要命名的 `core/` 文件可长期缓存。HTTPS 或 localhost 支持离线缓存。存档保存在 IndexedDB 和电视应用私有目录中。存档按字段以小端序编码，包含音频状态、画面、输入边沿和校验值。回退使用最近 16 个一秒间隔的快照。
 
-## Target builds
+Android 端通过 JNI 调用同一核心，以 SurfaceView 显示、AAudio 播放。仅打包 `armeabi-v7a`，电视最低系统版本为 Android 14。手柄断开和失焦会停止对局。实机验收需检查两位玩家分别控制、断线恢复、肩键菜单、音画流畅度和电视端存读档。
 
-Run from the repository root. Use a build path without spaces for MAME's upstream GNU Make build. Only Android checks out the pinned MAME revision. An optional second argument names an iNES cartridge you are entitled to package. The manual **Battle City NES runtime** workflow defaults to the game and uploads the resulting APK or static files. Select `probe` in the workflow or pass `--probe` locally to run the diagnostic cartridge. Building the game requires Python 3 and the cc65 tools (`cc65`, `ca65` and `cl65`) on PATH.
+## 自动检查
+
+核心测试读取[固定记录](../tests/fixtures/README.md)。浏览器测试还需要 FFmpeg 和 Playwright。保持上述 HTTP 服务运行，在另一终端执行下面的命令。两个独立浏览器测试会自行启停本机服务来验证离线重开。
 
 ```sh
 npm ci --prefix web --ignore-scripts
-bash tools/build-mame-runtime.sh web
-bash tools/build-mame-runtime.sh android
+web/node_modules/.bin/playwright install --with-deps chromium webkit
+node web/smoke.cjs build/site build/chromium chromium
+node web/smoke.cjs build/site build speed
+node web/smoke.cjs build/site build/webkit webkit
+node web/menu.cjs http://127.0.0.1:8975/ build/menus
+python3 tests/menu.py build/menus
 ```
 
-Use Node 24, Python 3 and cc65 for Web. The build combines JSNES, the game cartridge and the player UI into a single content-addressed script. Only the selected background is requested. The build fails if the initial resources total 1,000,000 bytes or more before HTTP compression. It warns above an estimated 500,000 bytes with gzip.
-
-Serve `build/mame-runtime/web/site/` over HTTPS or localhost. Revalidate `index.html` and `offline.js`, and allow long-term caching of `core/`. The service worker verifies the complete release before activating. A running tab keeps its current version until closed. Run `node tests/nes/browser-download.cjs build/mame-runtime/web/site` for the cold transfer budget, retries, storage restrictions, offline launch and atomic update checks.
-
-The browser scales the 320×240 game canvas to the viewport. The system menu renders at the physical pixel size of its visible 16:9 area and follows window resizing while open. On a Windows machine with Edge and the project’s Playwright dependency installed, run `node tests/nes/browser-clock.cjs http://127.0.0.1:8765/ msedge` against the served game. Keep the test window in the foreground to measure frame delivery and audio continuity.
-
-Android TV requires JDK 17, Gradle 9.9.3, Android Gradle Plugin 9.5.3, SDK Platform 34, Build Tools 36.0.0, NDK r28c and SDL 3.4.12. Set `ANDROID_NDK_HOME` to the NDK and `SDL_INSTALL_ROOT` to a directory with the official AAR's headers, ARMv7 shared library and a matching `sdl3.pc`. The [build workflow](../.github/workflows/mame-runtime.yml) shows how to extract them. Gradle writes the APK to `runtime/android/build/outputs/apk/debug/BattleCity-debug.apk`.
-
-## Acceptance
-
-The native gameplay harness tests all 35 stage boundaries. The Web gameplay harness drives the release keyboard mappings through both controller ports. See the [acceptance record](cartridge/README.md) for the procedures and the limits of Switch and TV validation.
-
-
-## Shared player menu
-
-Esc on a keyboard or the left shoulder button on a gamepad opens the shared System Menu. Save and Load show four horizontal slots with the date and a screenshot of each saved game. Left and right select a slot. Delete on a keyboard or the west face button on a gamepad toggles overwrite protection for an occupied slot. Settings stores the screen size, anti-aliasing, scan lines and wallpaper. Screen Settings shows the same fixed shooter scene in all four modes. The regular-weight menu face is a bitmap subset generated from the pinned MAME documentation font. Its SIL license is included in both packages. Saving, resetting and returning to the Battle City title require confirmation. Backspace or the east face button returns to the preceding page. Staff Credits scrolls the original English collection credits, with Down for fast scrolling. R on the keyboard and the right shoulder button on a controller rewind directly. The core records a checkpoint every emulated second. The interval is a property of this build.
-
-Controller Settings shows the two keyboard ports on Web and assigned, connected players on TV. A complete gamepad or a pair of Joy-Con controllers can join a free TV port by holding L and R together. Neither shoulder reaches the game until both are released. Bluetooth pairing stays in Android settings. After a focus loss, release the controls and press Enter or P1 Start. After a disconnect, use the reconnected player’s Start button.
-
-A SHA-256 digest of the game cartridge identifies the save slots. TV replaces save files atomically. Web stores each snapshot, preview and protection flag in one IndexedDB transaction. Web saves use JSNES state and are incompatible with earlier MAME browser saves.
-
-## Browser diagnostics
-
-Build the separate test ROM with `bash tools/build-mame-runtime.sh web --probe`. Serve the extracted site in a separate terminal.
-
-```sh
-python3 -m http.server 8000 --bind 127.0.0.1 --directory build/mame-runtime/web/site
-```
-
-Use the installed Playwright browsers to test both controller ports, PCM tones, rewind, persistence and 120 frames of RAM, picture and audio after warm and cold restores.
-
-```sh
-node tests/nes/browser.cjs http://127.0.0.1:8000/
-node tests/nes/browser-replay.cjs http://127.0.0.1:8000/
-```
-
-## Playable Android TV build
-
-The Actions artifacts are `game-tv-armeabi-v7a` (install `tv-armeabi-v7a.apk`) and `game-web` (extract and serve `BattleCity-Web.zip`). The TV app uses SDL software rendering. Standard gameplay uses a 256×240 SurfaceView buffer. The System Menu and picture filters use the layout resolution.
-
-Both NES controller ports are available at startup. Gamepads can connect before or during play. The first controller used takes player 1, and the next takes player 2. A Switch Pro Controller controls one player. A left and right Joy-Con together control one player and keep their player number when one half reconnects. Use the printed + for Start, − for Select, L for the system menu, and R for rewind. In the system menu the printed A confirms and B goes back. In stage selection A advances and B goes back one stage.
-
-To trace a physical TV, enable the input log before launching the game. Press +, − and L once and capture the Android key, scan code, normalized button and SDL registration. Setting the tag back to WARN and relaunching ends tracing.
-
-```sh
-adb shell setprop log.tag.BattleCityPad DEBUG
-adb shell am force-stop org.jiangc.bc
-adb shell am start -n org.jiangc.bc/.GameActivity
-adb logcat -d -s ControllerInput:D BattleCityPad:D MAME:V
-adb shell setprop log.tag.BattleCityPad WARN
-```
-
-## Android TV acceptance
-
-On a Linux host with KVM and the Android SDK, run the following command on a clean emulator. The Android TV 14 x86 system image translates ARM instructions and runs the same ARMv7 APK that users download. The harness verifies its installed ABI and SHA-256 for each suite. It exercises two independent controllers, Switch Pro and paired Joy-Con, save/load, rewind, three game and audio clock windows, five endings, and 720p and 1080p menu captures.
-
-```sh
-bash tests/nes/television-avd.sh tv-armeabi-v7a.apk game.lbl build/tv-result
-```
-
-For frame pacing on a dedicated ARMv7 TV connected through ADB, run `python3 tests/nes/tv_fluency.py tv-armeabi-v7a.apk game.lbl build/tv-fluency`. The same suite runs on the Android TV 14 CI emulator after controller and menu tests, using the installed delivery APK. Three consecutive windows per scene measure opening music, normal play and explosions. The HTML report and `tv-fluency.csv` in the measurements ZIP record game/PCM speed, presentation intervals and per-track underruns. N/A means track counts could not be established at both boundaries. Host ABI and emulator status identify where the samples were taken.
+GitHub Actions 在 master 推送、拉取请求和手动运行时执行构建和检查。报告 `Acceptance.html` 记录本次实测值。仅在 master 手动运行并勾选 publish 时部署 Pages。
