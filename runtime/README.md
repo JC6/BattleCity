@@ -38,4 +38,4 @@ node web/menu.cjs http://127.0.0.1:8975/ build/menus
 python3 tests/menu.py build/menus
 ```
 
-GitHub Actions 在 master 推送、拉取请求和手动运行时执行构建和检查。报告 `Acceptance.html` 记录本次实测值。仅在 master 手动运行并勾选 publish 时部署 Pages。
+推送到 `master` 或在 `master` 手动运行 GitHub Actions 时，构建和检查全部通过后会自动发布到 [官网](https://bc.jiangc.org/)。面向 `master` 的拉取请求和其他分支的手动运行只执行构建和检查。普通分支推送不会触发此工作流。报告 `Acceptance.html` 记录本次实测值。
