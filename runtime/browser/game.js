@@ -6,8 +6,9 @@ const buttons = {
 };
 
 export class Game {
-    constructor(context) {
+    constructor(context, skipIntro) {
         this.sound = new Sound(context);
+        if (skipIntro) this.sound.activate();
         this.slots = new Slots();
         this.canvas = document.querySelector('canvas');
         this.display = this.canvas.parentElement;
@@ -16,16 +17,19 @@ export class Game {
         this.pressed = [0, 0];
         this.hostHold = false;
         this.menu = new Menu(this);
-        this.reset(true);
+        this.reset();
+        // The first visible title pixels arrive on frame 62. Feed a queued
+        // Start edge just once so the core can skip the scroll itself.
+        const machine = this.machine;
+        while (machine.frame < 62) {
+            machine.api.game_step(skipIntro && machine.frame === 0 ? 8 : 0, 0);
+        }
+        this.paint();
+        this.syncClock();
     }
 
-    reset(firstLaunch = false) {
+    reset() {
         this.machine = new Machine(this.sound);
-        // The static title covers the silent, non-interactive power-on fields.
-        // Run them before starting the wall clock only on initial page entry.
-        if (firstLaunch) {
-            while (this.machine.frame < 21) this.machine.api.game_step(0, 0);
-        }
         this.image = new ImageData(this.machine.video.subarray(8*256*4,232*256*4),256,224);
         this.resume();
     }
@@ -82,14 +86,12 @@ export class Game {
             if (code === 'Enter' && !event.repeat && !this.held.size && !document.hidden && document.hasFocus()) {
                 this.hostHold = false;
                 this.syncClock();
-                this.sound.context?.resume().catch(console.warn);
+                this.sound.activate();
             } else if (code !== 'Enter') this.held.add(code);
             return;
         }
         if (event.repeat) return;
-        const context = this.sound.context;
-        if (context?.state === 'suspended' || context?.state === 'interrupted')
-            context.resume().catch(console.warn);
+        this.sound.activate();
         if (this.menu.page || code === 'Escape') {
             this.menu.input(code);
             if (this.menu.page) this.held.add(code);
@@ -127,11 +129,6 @@ export class Game {
     paint() {
         this.machine.api.game_framebuffer(this.preference('picture') & 2);
         this.ctx.putImageData(this.image, 0, 0);
-        if (this.canvas.hidden && this.machine.frame >= 28) {
-            this.canvas.hidden = false;
-            document.querySelector('#title').hidden = true;
-            this.canvas.focus();
-        }
     }
 
     run = (timestamp) => {

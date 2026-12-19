@@ -9,7 +9,6 @@ fs.mkdirSync(dir,{recursive:true});
     try {
         const page=await browser.newPage();
         await page.goto(process.argv[2]);
-        await page.keyboard.press('Enter');
         await page.waitForFunction(()=>!!game);
         async function scene(name,...buttons) {
             for (const code of buttons) {

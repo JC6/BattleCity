@@ -1,10 +1,18 @@
 class Sound {
     constructor(context) {
         this.context = context;
+        this.active = false;
         this.playing = new Set();
         this.underruns = 0;
         this.clear();
-        if (context?.audioWorklet) this.open();
+    }
+    activate() {
+        const ctx = this.context;
+        if (!ctx) return;
+        if (ctx.state !== 'running') ctx.resume().catch(console.warn);
+        if (this.active) return;
+        this.active = true;
+        if (ctx.audioWorklet) this.open();
     }
     async open() {
         const url = URL.createObjectURL(new Blob([assets.processor],{type:'text/javascript'}));
@@ -25,7 +33,7 @@ class Sound {
     }
     push(data, count) {
         const ctx = this.context;
-        if (ctx?.state !== 'running') return;
+        if (!this.active || ctx.state !== 'running') return;
         if (this.node) {
             const samples = data.slice(0,count);
             this.node.port.postMessage(samples,[samples.buffer]);

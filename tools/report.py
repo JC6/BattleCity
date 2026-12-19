@@ -59,9 +59,9 @@ if (results / 'speed.json').exists():
     startup = '<h2>Chromium 限速启动</h2>' + table(['带宽','冷启动','缓存重开'], [
         (f'{k} Kbps', f'{speed[k]/1000:.2f} 秒', f'{speed["warm"+k]/1000:.2f} 秒')
         for k in ('1000','512')])
-    startup += '<p>本机服务器使用 gzip，每次请求延迟 80 毫秒。从导航开始计时，页面就绪后按 Enter，直到标题占位图隐藏。</p>'
+    startup += '<p>本机服务器使用 gzip，每次请求延迟 80 毫秒。全程无按键，从导航开始计时至浏览器绘制第一帧标题动画。首帧像素与第 62 帧基准核对。</p>'
 details = log.read_text()
-details = details[details.index('35 maps,'):]
+details = details[min(details.index('35 maps,'), details.index('WebAssembly matches')):]
 report = f"""<!doctype html><html lang="zh"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>坦克大战 {package.name} 验收记录</title>

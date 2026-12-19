@@ -9,15 +9,16 @@ main[data-wallpaper="1"]{background-image:url("battle_stars.jpg")}main[data-wall
 #display[data-mode="3"]{width:100vw;height:100vh}
 #display[data-menu="1"]{width:min(100vw,177.7778vh);height:auto;aspect-ratio:16/9}
 canvas{position:absolute;inset:0;width:100%;height:100%;outline:0;image-rendering:pixelated}
-#title{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated}
-</style><main><div id="display"><canvas width="256" height="224" hidden id="canvas" tabindex="0"></canvas><img id="title" alt="Battle City" src="@TITLE_PNG@"></div></main>
+#error:not(:empty){position:absolute;inset:0;display:grid;place-items:center;text-align:center;font:16px system-ui}
+</style><main><div id="display"><canvas width="256" height="224" id="canvas" tabindex="0" aria-label="Battle City"></canvas><span id="error" role="status"></span></div></main>
 <script>
-if (/^zh(?:-|$)/i.test(navigator.language)) document.title = "坦克大战";
+const chinese = /^zh(?:-|$)/i.test(navigator.language);
+if (chinese) document.title = "坦克大战";
 const digest = "@BUNDLE_HASH@";
 const bundle = "core/" + digest + ".bin";
 const cacheName = "battlecity-" + new URL(".", location.href).pathname + "-" + digest;
-const title = document.getElementById("title");
-let game, context, pending, started = false, enterHeld = false, retry, failures = 0;
+const message = document.getElementById("error");
+let game, context, retry, loading = false, skipIntro = false, failures = 0;
 for (const [key, node, attr] of [["display","#display","mode"],["wallpaper","main","wallpaper"],["picture","canvas","picture"]]) {
     try {
         const value = localStorage.getItem("battlecity-" + key);
@@ -92,46 +93,51 @@ async function load() {
     finally { URL.revokeObjectURL(url); }
 }
 
-function preload() {
-    if (game) return;
+// The core needs the device's sample rate before it advances any frames.
+function audioContext() {
+    if (!window.AudioContext) return;
+    try {
+        context ??= new AudioContext();
+        return context;
+    } catch (error) { console.warn("Audio unavailable", error); }
+}
+
+async function start() {
+    if (game || loading) return;
+    loading = true;
     clearTimeout(retry);
-    if (!pending) pending = load().catch(error => {
-        pending = null;
-        console.warn("Game download", error);
-        if (failures++ < 4) retry = setTimeout(preload, 500 * 2 ** failures);
-    });
-    if (started) pending.then(runtime => {
-        if (!runtime || game) return;
-        game = new runtime.Game(context);
+    message.textContent = "";
+    try {
+        const runtime = await load();
+        game = new runtime.Game(audioContext(), skipIntro);
         game.run();
-    }).catch(error => {
-        console.error(error);
-        started = false;
-        game = pending = null;
-    });
+    } catch (error) {
+        game = null;
+        console.warn("Game startup", error);
+        if (failures++ < 4) retry = setTimeout(start, 500 * 2 ** failures);
+        else message.textContent = chinese ? "加载失败，按 Enter 重试" : "Failed to load. Press Enter to retry.";
+    } finally { loading = false; }
+}
+
+function retryNow() {
+    if (game || loading) return;
+    failures = 0;
+    start();
 }
 
 window.addEventListener("keydown", event => {
-    if (event.code === "Enter" && (!game || enterHeld)) {
-        event.preventDefault();
-        if (event.repeat || enterHeld) return;
-        enterHeld = started = true;
-        if (window.AudioContext) {
-            try {
-                context ??= new AudioContext();
-                context.resume().catch(console.warn);
-            } catch (error) { console.warn("Audio unavailable", error); }
-        }
-        preload();
-    } else game?.key(event, true);
+    if (game) return game.key(event, true);
+    if (event.code !== "Enter" || event.ctrlKey || event.metaKey || event.altKey) return;
+    event.preventDefault();
+    if (event.repeat) return;
+    skipIntro = true;
+    audioContext()?.resume().catch(console.warn);
+    retryNow();
 });
-window.addEventListener("keyup", event => {
-    if (event.code === "Enter") enterHeld = false;
-    game?.key(event, false);
-});
-window.addEventListener("online", () => { failures = 0; preload(); });
+window.addEventListener("keyup", event => game?.key(event, false));
+window.addEventListener("online", retryNow);
 function interrupt() {
-    enterHeld = false;
+    skipIntro = false;
     game?.interrupt();
 }
 window.addEventListener("blur", interrupt);
@@ -139,5 +145,5 @@ document.addEventListener("visibilitychange", () => {
     if (document.hidden) interrupt();
     else if (game && !game.hostHold) game.syncClock();
 });
-preload();
+start();
 </script></html>

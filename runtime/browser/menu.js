@@ -89,8 +89,6 @@ class Menu {
         const g = this.game, prior = this.page;
         if (!prior) {
             g.display.dataset.menu = '1';
-            g.canvas.hidden = false;
-            document.querySelector('#title').hidden = true;
             g.sound.clear();
             g.held.clear();
             g.pressed.fill(0);

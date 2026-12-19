@@ -24,7 +24,9 @@ Android 端通过 JNI 调用同一核心，以 SurfaceView 显示、AAudio 播�
 
 ## 自动检查
 
-核心测试读取[固定记录](../tests/fixtures/README.md)。浏览器测试还需要 FFmpeg 和 Playwright。保持上述 HTTP 服务运行，在另一终端执行下面的命令。两个独立浏览器测试会自行启停本机服务来验证离线重开。
+核心测试读取[固定记录](../tests/fixtures/README.md)。浏览器测试还需要 FFmpeg 和 Playwright。保持上述 HTTP 服务运行，在另一终端执行下面的命令。浏览器测试会自行启停本机服务来验证离线重开。
+
+限速测试从导航开始计时，全程不按键。测试核对画布第一次绘制的像素与开场第 62 帧一致，并在浏览器有机会显示这帧后结束计时。加载中按 Enter 的测试单独核对完整标题菜单，确保不会自动进入选关。
 
 ```sh
 npm ci --prefix web --ignore-scripts

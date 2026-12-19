@@ -24,8 +24,8 @@ def digest(data):
 
 def build(wasm, output):
     shell = (WEB / 'index.html').read_text()
-    for token, png in (('@TITLE_PNG@', WEB / 'title.png'), ('@ICON_PNG@', RES / 'drawable-xhdpi/game_icon.png')):
-        shell = shell.replace(token, 'data:image/png;base64,' + encoded(png.read_bytes()))
+    icon = (RES / 'drawable-xhdpi/game_icon.png').read_bytes()
+    shell = shell.replace('@ICON_PNG@', 'data:image/png;base64,' + encoded(icon))
     wallpaper = (RES / 'drawable-nodpi/battle_surround.jpg').read_bytes()
     scripts = ('machine.mjs', 'audio.js', 'storage.js', 'menu.js', 'game.js')
     # A changed shell must never reuse a live installation's cache.
@@ -57,7 +57,7 @@ def build(wasm, output):
     print(f'With offline install: {raw+duplicate:,} bytes, gzip {wire+len(gzip.compress(html, 6))+len(wallpaper):,}')
     if raw + duplicate >= 1_000_000:
         raise ValueError('First download must be smaller than 1 MB without HTTP compression')
-    if wire + len(gzip.compress(html, 6)) + len(wallpaper) >= 500_000:
+    if wire + len(gzip.compress(html, 6)) + len(wallpaper) > 352_000:
         raise ValueError('Web initial transfer exceeds gzip budget')
     with ZipFile(output,'w',compression=ZIP_DEFLATED,compresslevel=9) as archive:
         for name,data in files.items():
