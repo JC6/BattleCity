@@ -208,7 +208,12 @@ void game_step(u8 one, u8 two) {
   }
 }
 u32 game_frame() { return ticks; }
-int game_active() { return mode != TITLE && !demo ? (players ? players : 1) : 0; }
+int game_active() {
+  if (mode == TITLE || demo)
+    return 0;
+  // Construction always uses port one, even after the two-player demo.
+  return mode == EDIT ? 1 : players;
+}
 const u32 *game_framebuffer(int scanlines) {
   render(visible, scanlines != 0);
   return pixels;

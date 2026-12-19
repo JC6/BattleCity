@@ -11,10 +11,10 @@
 ## 本地构建
 
 ```sh
-bash tools/build.sh test
+bash tools/build.sh test | tee build-test.log
 bash tools/build.sh android
 bash tools/build.sh web
-unzip -oq build/battlecity/2.2.0/BattleCity-Web.zip -d build/site
+unzip -oq "build/battlecity/$(cat VERSION)/BattleCity-Web.zip" -d build/site
 python3 -m http.server 8975 --bind 127.0.0.1 --directory build/site
 ```
 
@@ -36,6 +36,15 @@ node web/smoke.cjs build/site build speed
 node web/smoke.cjs build/site build/webkit webkit
 node web/menu.cjs http://127.0.0.1:8975/ build/menus
 python3 tests/menu.py build/menus
+python3 tools/report.py "build/battlecity/$(cat VERSION)" build runtime/android/build/test-results/testDebugUnitTest build-test.log
 ```
 
-推送到 `master` 或在 `master` 手动运行 GitHub Actions 时，构建和检查全部通过后会自动发布到 [官网](https://bc.jiangc.org/)。面向 `master` 的拉取请求和其他分支的手动运行只执行构建和检查。普通分支推送不会触发此工作流。报告 `Acceptance.html` 记录本次实测值。
+推送到 `master` 或在 `master` 手动运行 GitHub Actions 时，构建和检查全部通过后会自动发布到 [官网](https://bc.jiangc.org/)。面向 `master` 的拉取请求和其他分支的手动运行只执行构建和检查。普通分支推送不会触发此工作流。安装包以 `BattleCity.apk` 原样上传。Web 压缩包仅用于本地分发和构建过程，线上发布使用 Pages 的内部部署产物。
+
+## 验收与发布
+
+Actions 的 Summary 汇总版本、提交、APK 大小和校验值、Web 下载量、限速启动和各项测试结果。构建版本统一从根目录 `VERSION` 读取。初次传输的 gzip 估算上限为 310 KB，计入离线安装后为 352 KB，未压缩的完整首次下载须小于 1 MB。
+
+浏览器通过键盘事件回放单人和双人输入，核对战斗画面、移动和射击，再验证暂停、回退、失焦和离线读档。Chromium 另外检查启动重试、多标签页存档冲突、离线更新后的壁纸和菜单。
+
+每轮从核对过的双人战场开始，连续测量 8 秒。绘制帧率按实际提交到游戏画布的次数计算，游戏速度另按逻辑帧数计算。每轮需要达到 55 FPS、P95 绘制间隔不超过 33.4 毫秒、游戏速度偏差不超过 1%、音频运行且无断流。首次不达标时在同一浏览器复测，任一轮达标即停止，连续三轮未达标时汇总脚本返回失败并阻止发布。功能检查出错直接失败。脚本保留已完成的测量结果。

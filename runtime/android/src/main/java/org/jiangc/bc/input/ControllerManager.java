@@ -4,7 +4,6 @@ import android.content.Context;
 import android.hardware.input.InputManager;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Log;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -28,7 +27,6 @@ public final class ControllerManager implements InputManager.InputDeviceListener
     }
     public final InputHub hub = new InputHub();
     private final InputManager input;
-    private final boolean debugInput;
     private Listener listener;
     private record Pad(int id,String descriptor,String name,int vendorId,int productId,List<Axis> axes,
                       int sources,boolean virtual) {
@@ -39,11 +37,9 @@ public final class ControllerManager implements InputManager.InputDeviceListener
     }
     private final Map<Integer,Pad> known=new HashMap<>();
     private final Map<Integer,Pad> catalog=new HashMap<>();
-    private final Set<Integer> motionLogged=new HashSet<>();
 
-    public ControllerManager(Context context, Listener listener, boolean debugInput) {
+    public ControllerManager(Context context, Listener listener) {
         input = context.getSystemService(InputManager.class);
-        this.debugInput = debugInput;
         this.listener = listener;
         input.registerInputDeviceListener(this, new Handler(Looper.getMainLooper()));
         refresh();
@@ -83,13 +79,14 @@ public final class ControllerManager implements InputManager.InputDeviceListener
                 (code==KeyEvent.KEYCODE_UNKNOWN||(code>=KeyEvent.KEYCODE_BUTTON_1&&code<=KeyEvent.KEYCODE_BUTTON_16)));
     }
     private int register(Pad pad){
-        int player=hub.player(pad.id());InputHub.Device previous=hub.device(pad.id());
         Pad old=known.put(pad.id(),pad);
+        if(old==pad)return -1;
+        int player=hub.player(pad.id());
+        InputHub.Device previous=hub.device(pad.id());
         boolean changed=previous!=null&&(previous.profile!=pad.profile()||!previous.descriptor.equals(pad.descriptor())||
                 (old!=null&&(!old.axes().equals(pad.axes())||old.sources()!=pad.sources())));
         if(changed)hub.reset(pad.id());
         hub.connect(pad.id(),pad.descriptor(),pad.profile());
-        if(old==null||changed)tracePad(pad,changed?"reconfigured":"registered");
         return changed?player:-1;
     }
     private void refresh() {
@@ -100,10 +97,10 @@ public final class ControllerManager implements InputManager.InputDeviceListener
             Pad p = readPad(id);
             if (p == null) continue;
             catalog.put(p.id(),p);
-            if(p.eligible()){present.add(p.id());connected.add(p);}else tracePad(p,"rejected");
+            if(p.eligible()){present.add(p.id());connected.add(p);}
         }
         for(InputHub.Device d:hub.devices())if(!present.contains(d.id)){
-            int player=hub.disconnect(d.id);known.remove(d.id);motionLogged.remove(d.id);if(player>=0)lost[player]=true;
+            int player=hub.disconnect(d.id);known.remove(d.id);if(player>=0)lost[player]=true;
         }
         for(Pad p:connected){int player=register(p);if(player>=0)lost[player]=true;}
         if(listener!=null)for(int i=0;i<before.length;i++)if(lost[i] || (before[i]&&hub.playerController(i)==null))listener.onControllerDisconnected(i);
@@ -111,7 +108,7 @@ public final class ControllerManager implements InputManager.InputDeviceListener
     @Override public void onInputDeviceAdded(int id) { refresh(); changed(); }
     @Override public void onInputDeviceChanged(int id) { refresh(); changed(); }
     @Override public void onInputDeviceRemoved(int id) {
-        int player = hub.disconnect(id);known.remove(id);catalog.remove(id);motionLogged.remove(id);
+        int player = hub.disconnect(id);known.remove(id);catalog.remove(id);
         if (listener != null && player >= 0) listener.onControllerDisconnected(player);
         refresh();changed();
     }
@@ -121,12 +118,6 @@ public final class ControllerManager implements InputManager.InputDeviceListener
         return code==KeyEvent.KEYCODE_BACK||code==KeyEvent.KEYCODE_HOME||code==KeyEvent.KEYCODE_POWER||
                 code==KeyEvent.KEYCODE_VOLUME_UP||code==KeyEvent.KEYCODE_VOLUME_DOWN||code==KeyEvent.KEYCODE_VOLUME_MUTE;
     }
-    private boolean joycon(Pad pad){return pad.profile().isJoycon()||ControllerProfile.detect(0,0,pad.name()).isJoycon();}
-    private void tracePad(Pad p,String reason){
-        if(debugInput&&(p.eligible()||joycon(p)))Log.d("ControllerInput","id="+p.id()+" vendor="+p.vendorId()+" product="+p.productId()+
-                " sources=0x"+Integer.toHexString(p.sources())+" profile="+p.profile()+" axes="+p.axes()+" reason="+reason);
-    }
-
     public boolean key(KeyEvent event) {
         int code = event.getKeyCode();
         if (systemKey(code)) return false;
@@ -145,14 +136,6 @@ public final class ControllerManager implements InputManager.InputDeviceListener
         InputHub.Controller controller = hub.controller(id);
         EnumSet<Button> pressed = controller != null && controller.ready()
                 ? controller.takePressed() : EnumSet.noneOf(Button.class);
-        boolean controllerKey = button != null || code == KeyEvent.KEYCODE_UNKNOWN ||
-                (code >= KeyEvent.KEYCODE_BUTTON_A && code <= KeyEvent.KEYCODE_BUTTON_MODE) ||
-                (code >= KeyEvent.KEYCODE_BUTTON_1 && code <= KeyEvent.KEYCODE_BUTTON_16);
-        if (debugInput && controllerKey && event.getRepeatCount() == 0)
-            Log.d("ControllerInput", "id=" + id + " source=0x" + Integer.toHexString(event.getSource()) +
-                    " action=" + event.getAction() + " key=" + code + " scan=" + event.getScanCode() +
-                    " mapped=" + button + " ready=" + (controller != null && controller.ready()) +
-                    " player=" + hub.player(id) + " pressed=" + pressed);
         if (listener != null && !pressed.isEmpty()) listener.onButtons(id, pressed);
         changed();
         return button != null;
@@ -165,16 +148,12 @@ public final class ControllerManager implements InputManager.InputDeviceListener
                     || event.isFromSource(InputDevice.SOURCE_DPAD)||event.isFromSource(InputDevice.SOURCE_KEYBOARD))))
                 || event.getActionMasked() != MotionEvent.ACTION_MOVE) return false;
         ensure(device);InputHub.Device d=hub.device(device.id());
-        EnumSet<Button> before=debugInput?d.held():null;
         Stick stick=device.stick();
         float x=stick==null?0:event.getAxisValue(stick.xAxis()),y=stick==null?0:event.getAxisValue(stick.yAxis()),
                 hatX=event.getAxisValue(MotionEvent.AXIS_HAT_X),hatY=event.getAxisValue(MotionEvent.AXIS_HAT_Y);
         hub.axes(d.id,x,y,hatX,hatY,stick==null?.25f:stick.deadZone());
         d.takePressed();InputHub.Controller controller=hub.controller(d.id);
         EnumSet<Button> pressed=controller!=null&&controller.ready()?controller.takePressed():EnumSet.noneOf(Button.class);
-        if(debugInput&&(motionLogged.add(d.id)||!d.held().equals(before)))Log.d("ControllerInput","id="+d.id+
-                " source=0x"+Integer.toHexString(event.getSource())+" axes=["+x+","+y+","+hatX+","+hatY+"]"+
-                " ready="+(controller!=null&&controller.ready())+" player="+hub.player(d.id)+" held="+d.held());
         if (listener != null && !pressed.isEmpty()) listener.onButtons(d.id, pressed);
         changed();
         return true;

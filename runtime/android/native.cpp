@@ -13,7 +13,8 @@ float audio[capacity];
 std::atomic<unsigned> sent, readPos;
 std::atomic<bool> discard;
 bool primed;
-unsigned rate = 48000;
+constexpr unsigned rate = 48000;
+unsigned retryFrames;
 
 // Single producer on the game thread. Only this callback owns the read cursor.
 aaudio_data_callback_result_t output(AAudioStream *, void *, void *buffer, int32_t frames) {
@@ -41,6 +42,8 @@ aaudio_data_callback_result_t output(AAudioStream *, void *, void *buffer, int32
   return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 void openAudio() {
+  // A route change can temporarily leave the TV without a usable output.
+  retryFrames = 60;
   AAudioStreamBuilder *builder = nullptr;
   if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK)
     return;
@@ -53,7 +56,10 @@ void openAudio() {
   AAudioStreamBuilder_delete(builder);
   if (result == AAUDIO_OK) {
     AAudioStream_setBufferSizeInFrames(stream, 3 * AAudioStream_getFramesPerBurst(stream));
-    AAudioStream_requestStart(stream);
+    if (AAudioStream_requestStart(stream) != AAUDIO_OK) {
+      AAudioStream_close(stream);
+      stream = nullptr;
+    }
   } else
     stream = nullptr;
 }
@@ -63,12 +69,17 @@ void closeAudio() {
     stream = nullptr;
   }
   sent = readPos = 0;
+  discard = false;
   primed = false;
 }
 void push() {
-  if (!stream)
+  if (!stream) {
+    if (retryFrames == 0 || --retryFrames == 0)
+      openAudio();
     return;
-  if (AAudioStream_getState(stream) == AAUDIO_STREAM_STATE_DISCONNECTED) {
+  }
+  auto state = AAudioStream_getState(stream);
+  if (state == AAUDIO_STREAM_STATE_DISCONNECTED || state == AAUDIO_STREAM_STATE_STOPPED) {
     closeAudio();
     openAudio();
     return;
@@ -144,9 +155,11 @@ JNI_METHOD(int, command)(JNIEnv *, jclass, jint key, jint used, jint locked) {
     game_reset();
   return menu_state() | (action << 16);
 }
-JNI_METHOD(void, rewind)(JNIEnv *, jclass) {
-  if (game_rewind())
-    discard = true;
+JNI_METHOD(int, rewind)(JNIEnv *, jclass) {
+  if (!game_rewind())
+    return -1;
+  discard = true;
+  return game_active();
 }
 JNI_METHOD(jfloatArray, layout)
 (JNIEnv *env, jclass, jint mode, jint picture, jint wall, jint used, jint locked) {

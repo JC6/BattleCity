@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 build="${BUILD_ROOT:-$PWD/build}"
-out="$build/battlecity/2.2.0"
+out="$build/battlecity/$(cat VERSION)"
 mkdir -p "$out"
 case "${1:-}" in
   test|web)
@@ -13,7 +13,7 @@ case "${1:-}" in
       python3 tests/core/verify.py "$build/native"
     else
       cmake --build "$build/native" --target web
-      python3 tools/package-web-runtime.py "$build/native/battlecity.wasm" "$out/BattleCity-Web.zip"
+      python3 tools/web_package.py "$build/native/battlecity.wasm" "$out/BattleCity-Web.zip"
     fi
     ;;
   android)

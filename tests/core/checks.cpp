@@ -171,7 +171,7 @@ static void state_test() {
   game_reset();
   for (int f = 0; f < 370; f++)
     game_step(f == 300 || f == 304 ? 4 : f == 309 ? 8 : 0, 0);
-  REQUIRE(mode == EDIT);
+  REQUIRE(mode == EDIT && game_active() == 1);
   game_step(1, 0);
   game_step(0, 0);
   REQUIRE(board[0] == decode(0));
@@ -180,6 +180,32 @@ static void state_test() {
   for (int i = 0; i < 10; i++)
     game_step(0, 0);
   REQUIRE(custom && mode == TITLE && !demo);
+  // Exit the idle demonstration and enter Construction with one pad.
+  game_reset();
+  for (int f = 0; f < 1100; f++)
+    game_step(0, 0);
+  REQUIRE(demo && players == 2 && !game_active());
+  for (int f = 0; f < 125; f++)
+    game_step(f == 0 || f == 95 ? 8 : f == 35 || f == 65 ? 4 : 0, 0);
+  REQUIRE(mode == EDIT && game_active() == 1);
+  save(saved);
+  game_reset();
+  REQUIRE(game_load(saved.data, bytes) && game_active() == 1);
+  for (int f = 0; f < 130; f++)
+    game_step(0, 0);
+  REQUIRE(game_rewind() && game_active() == 1);
+  game_reset();
+  REQUIRE(!game_active());
+  // Editor access after a two-player game must also require just one pad.
+  for (int f = 0; f < 600; f++)
+    game_step(f == 300 ? 4 : f == 330 || f == 420 ? 8 : 0, 0);
+  REQUIRE(mode == FIELD && game_active() == 2);
+  save(saved);
+  title();
+  for (int f = 0; f < 350; f++)
+    game_step(f == 300 ? 4 : f == 310 ? 8 : 0, 0);
+  REQUIRE(mode == EDIT && game_active() == 1);
+  REQUIRE(game_load(saved.data, bytes) && game_active() == 2);
   // Verify the co-op bonus clears all seven columns on either side.
   for (int side = 0; side < 2; side++) {
     game_reset();

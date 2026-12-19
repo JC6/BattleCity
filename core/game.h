@@ -10,6 +10,7 @@ void game_init(uint32_t sample_rate);
 void game_reset(void);
 void game_step(uint8_t one, uint8_t two);
 uint32_t game_frame(void);
+// Number of controllers required to resume. Title and demo require none.
 int game_active(void);
 const uint32_t *game_framebuffer(int scanlines);
 const float *game_audio_read(void);

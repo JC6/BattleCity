@@ -2,14 +2,12 @@
 
 Web 与 Android TV 共用一套 C++17 游戏核心，支持单人、同机双人、35 张地图和 Construction 编辑器。Web 通过 WebAssembly 运行，电视直接运行 ARM 本地代码。
 
-## 运行 2.2.0
+## 运行
 
-| 平台 | GitHub Actions 产物 | 使用方式 |
-| --- | --- | --- |
-| Android TV 14 及以上 | `game-tv-armeabi-v7a` | 解压后安装 `BattleCity.apk`，电视需支持 32 位 ARM 应用 |
-| Web | `game-web` | 解压 `BattleCity-Web.zip`，用 HTTPS 或本机 HTTP 服务打开，游戏自动启动 |
+- **Web** 打开 [bc.jiangc.org](https://bc.jiangc.org/)，使用键盘操作。
+- **Android TV** 登录 GitHub，打开 [Actions](https://github.com/JC6/BattleCity/actions/workflows/pages.yml)，从最近一次成功的 master 构建中下载 `BattleCity.apk`，直接安装。电视需运行 Android 14 或更高版本，并支持 32 位 ARM 应用。
 
-电视应用 ID 为 `org.jiangc.bc`，版本代码为 4。系统语言为中文时显示「坦克大战」，其他语言显示 Battle City。APK 使用调试签名，覆盖安装需要签名相同。
+电视应用 ID 为 `org.jiangc.bc`，版本名见 [VERSION](VERSION)。系统语言为中文时显示「坦克大战」，其他语言显示 Battle City。APK 使用调试签名，覆盖安装需要签名相同。
 
 Web 支持键盘双人。打开页面后自动播放开场动画，第一次按游戏键时启用声音。加载或标题滚动期间按 Enter 可跳过动画，菜单出现后再按 Enter 确认。
 
@@ -29,14 +27,16 @@ Web 支持键盘双人。打开页面后自动播放开场动画，第一次按�
 
 在电视上，一只 Switch Pro 手柄或一对左右 Joy-Con 各控制一名玩家。第一个操作手柄的人控制 1P。标题画面按 **−** 切换单双人，按 **＋** 进入选关，再按一次 **＋** 开战。按 **L** 打开系统菜单，菜单里按手柄上标的 **A** 确认、**B** 返回。
 
+在标题画面断开 1P 后，剩余的有效手柄可接管 1P。对战中保留原有玩家位置。地图编辑器只需一只手柄。
+
 在电视系统中配对手柄后，进入 Settings → Controller Settings，同时按下同一只手柄的 L 和 R 可登记空闲玩家位。成对 Joy-Con 分别按左侧 L 和右侧 R。松开两个肩键后再使用菜单和回退。Web 的两个键盘玩家位始终可用。
 
 切到后台或对战中手柄断开会暂停游戏。回到前台、接好手柄并松开按键后，Web 按 Enter 恢复。电视上由断开的玩家按下并松开 Start（＋），仅切换后台时由 1P 操作。游戏内手动暂停状态会保留。
 
-System Menu 提供四个横排存档槽。左右选择槽位，已用槽位显示日期和画面预览，覆盖时可取消。Web 在同一浏览器和站点下保留存档，Android TV 存在应用私有目录。在 Settings 里打开 Screen Settings，可以选择 4:3、Zoom、Dot-by-Dot 和 Full Screen，也可切换抗锯齿与扫描线。
+System Menu 提供四个横排存档槽。左右选择槽位，已用槽位显示日期和画面预览，覆盖时可取消。Web 在同一浏览器和站点下保留存档，Android TV 存在应用私有目录。如果其他标签页改动了当前槽位，Web 会刷新预览，需重新确认操作。在 Settings 里打开 Screen Settings，可以选择 4:3、Zoom、Dot-by-Dot 和 Full Screen，也可切换抗锯齿与扫描线。
 
 ## 构建与验证
 
-在仓库根目录运行 `bash tools/build.sh test` 验证核心，用 `bash tools/build.sh web` 和 `bash tools/build.sh android` 分别打包。产物位于 `build/battlecity/2.2.0/`。工具依赖、离线缓存和测试范围见[运行说明](runtime/README.md)。
+在仓库根目录运行 `bash tools/build.sh test` 验证核心，用 `bash tools/build.sh web` 和 `bash tools/build.sh android` 分别打包。产物位于 `build/battlecity/<版本号>/`。在 Actions 的 Summary 查看验收结果。工具依赖、离线缓存和测试范围见[运行说明](runtime/README.md)。
 
 [项目许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)

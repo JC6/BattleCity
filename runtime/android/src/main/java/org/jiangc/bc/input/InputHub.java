@@ -61,6 +61,8 @@ public final class InputHub {
             if(!paired){first=device;firstDescriptor=device.descriptor;ready=true;}
         }
         public boolean ready(){return ready;}
+        public boolean isNintendo(){return paired || first.profile.isNintendo();}
+        public boolean startHeld(){return buttons.held.contains(Button.START);}
         // A chord belongs to one logical pad, including both halves of a Joy-Con pair.
         private boolean shoulderChord() {
             return buttons.held.contains(Button.L1) && buttons.held.contains(Button.R1);
@@ -73,15 +75,11 @@ public final class InputHub {
             }
             return result;
         }
-        public boolean readyForResume(){
-            if(!ready)return false;
-            for(Device d : new Device[]{first,second}) {
-                if(d==null)continue;
-                if(d.axisDisplaced || !d.blocked.isEmpty())return false;
-                for(Button button:d.sources.values())if(button!=Button.START)return false;
-            }
-            return true;
+        private boolean neutral(Device d){
+            return d==null || (!d.axisDisplaced && d.blocked.isEmpty() &&
+                    (d.buttons.held.isEmpty() || (d.buttons.held.size()==1 && d.buttons.held.contains(Button.START))));
         }
+        public boolean readyForResume(){return ready && neutral(first) && neutral(second);}
         public List<Integer> deviceIds(){
             List<Integer> ids=new ArrayList<>();
             if(online(first))ids.add(first.id);if(online(second))ids.add(second.id);

@@ -1,0 +1,123 @@
+// Feed the frozen controller tapes through the browser's keyboard listeners.
+// Run the checks synchronously so the display refresh rate cannot skip a key.
+const fs = require('node:fs');
+const path = require('node:path');
+const {gunzipSync} = require('node:zlib');
+const fixtures = path.join(__dirname, '../tests/fixtures');
+
+function tape(name, frames) {
+    const data = fs.readFileSync(path.join(fixtures, 'campaign', name+'.pads'), 'utf8');
+    const pixels = gunzipSync(fs.readFileSync(path.join(fixtures, 'frames', name+'.fnv.gz')))
+        .toString().trim().split('\n');
+    return {name, input:[...Buffer.from(data.replace(/\s/g,''),'hex').subarray(0,frames.at(-1)*2)],
+        expected:Object.fromEntries(frames.map(i=>[i,Number(pixels[i])]))};
+}
+
+async function battle(page) {
+    const tapes = [tape('solo',[568,735]), tape('coop',[568,598,735,1614,1679,1740])];
+    await page.evaluate(tapes => {
+        const keys = ['KeyJ','KeyK','ShiftRight','Enter','KeyW','KeyS','KeyA','KeyD',
+                      'KeyN','KeyM',null,null,'ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
+        const key = (code,down) => window.dispatchEvent(new KeyboardEvent(down?'keydown':'keyup',{code}));
+        const tap = code => {key(code,true); key(code,false);};
+        // Read back a separate test surface to keep the live canvas on its
+        // normal drawing path during performance measurements.
+        const probe = document.createElement('canvas');
+        probe.width=256;
+        probe.height=224;
+        const ctx=probe.getContext('2d',{willReadFrequently:true});
+        function hash(height=224) {
+            game.paint();
+            ctx.drawImage(game.canvas,0,0);
+            const image = ctx.getImageData(0,0,256,height);
+            let h = 2166136261;
+            for (const p of new Uint32Array(image.data.buffer))
+                h = Math.imul(h ^ (p & 0xffffff),16777619);
+            return h >>> 0;
+        }
+        // Do not flood the audio output while fast-forwarding. The live run
+        // below plays sound at normal speed from the verified battle snapshot.
+        const push = game.sound.push;
+        game.sound.push = () => {};
+        try {
+            for (const {name,input,expected} of tapes) {
+                game.reset();
+                let held = 0;
+                for (let i=0;i<=input.length/2;i++) {
+                    const mask = input[2*i-2] | (input[2*i-1]<<8);
+                    for (let j=0;j<keys.length;j++) {
+                        const bit=1<<j;
+                        if ((held^mask)&bit) key(keys[j],!!(mask&bit));
+                    }
+                    held = mask;
+                    game.step();
+                    if (i in expected && hash()!==expected[i])
+                        throw Error(name+' keyboard or canvas mismatch at frame '+i);
+                    if (name==='coop' && i===598) window.battleStart=game.machine.snapshot();
+                }
+            }
+            tap('KeyR');
+            if (game.machine.frame!==1680 || hash()!==tapes[1].expected[1679])
+                throw Error('Rewind missed checkpoint');
+            const tick = n => {for(let i=0;i<n;i++)game.step();};
+            tap('Enter'); tick(8);
+            const paused = hash(80); // Ignore the blinking PAUSE label.
+            tick(40);
+            if (hash(80)!==paused) throw Error('Battle continued during pause');
+            tap('Enter'); tick(40);
+            if (hash(80)===paused) throw Error('Battle did not resume');
+        } finally {
+            game.sound.push = push;
+        }
+    },tapes);
+}
+
+async function measure(page,seconds) {
+    await page.evaluate(() => {
+        if (!game.machine.restore(window.battleStart)) throw Error('Cannot restore battle');
+        game.resume();
+        game.paint();
+        if (!game.machine.video.every((byte,i)=>byte===window.battleStart.video[i]))
+            throw Error('Battle snapshot changed');
+    });
+    await page.keyboard.down('KeyW');
+    await page.keyboard.down('ArrowUp');
+    await page.keyboard.press('KeyJ');
+    await page.keyboard.press('KeyM');
+    const stats=await page.evaluate(async seconds=>{
+        const paint=game.paint, delta=[];
+        const rate=39375000/655171;
+        let begin, frames, last, underruns;
+        try {
+            await new Promise((resolve,reject)=>{
+                const timer=setTimeout(()=>reject(Error('Battle rendering stalled')),seconds*1000+5000);
+                game.paint=function() {
+                    paint.call(this);
+                    const now=performance.now();
+                    if (!begin) {
+                        begin=last=now;
+                        frames=game.machine.frame;
+                        underruns=game.sound.underruns;
+                        return;
+                    }
+                    delta.push(now-last);
+                    last=now;
+                    if (now-begin>=seconds*1000) {clearTimeout(timer); resolve();}
+                };
+            });
+        } finally {
+            game.paint=paint;
+        }
+        delta.sort((a,b)=>a-b);
+        const fps=delta.length*1000/(last-begin), p95=delta[Math.floor(.95*delta.length)];
+        const speed=(game.machine.frame-frames)*1000/(last-begin)/rate;
+        const audio=game.sound.context?.state, worklet=!!game.sound.node;
+        underruns=game.sound.underruns-underruns;
+        const passed=fps>=55 && p95<=33.4 && Math.abs(speed-1)<=.01 && audio==='running' && underruns===0;
+        return {fps,p95,speed,audio,worklet,underruns,passed};
+    },seconds);
+    await page.keyboard.up('KeyW');
+    await page.keyboard.up('ArrowUp');
+    return stats;
+}
+module.exports={battle,measure};

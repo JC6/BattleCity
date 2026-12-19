@@ -22,14 +22,25 @@ def digest(data):
     return sha256(data).hexdigest()
 
 
+def transfer(files):
+    # A cold worker installation can request the page and background again.
+    raw = sum(map(len, files.values()))
+    wire = sum(len(data) if name.endswith('.jpg') else len(gzip.compress(data, 6))
+               for name, data in files.items())
+    page, wall = files['index.html'], files['battle_surround.jpg']
+    return raw, wire, raw + len(page) + len(wall), wire + len(gzip.compress(page, 6)) + len(wall)
+
+
 def build(wasm, output):
     shell = (WEB / 'index.html').read_text()
     icon = (RES / 'drawable-xhdpi/game_icon.png').read_bytes()
     shell = shell.replace('@ICON_PNG@', 'data:image/png;base64,' + encoded(icon))
     wallpaper = (RES / 'drawable-nodpi/battle_surround.jpg').read_bytes()
+    optional = {name: (RES / 'drawable-nodpi' / name).read_bytes()
+                for name in ('battle_stars.jpg','battle_symbols.jpg')}
     scripts = ('machine.mjs', 'audio.js', 'storage.js', 'menu.js', 'game.js')
     # A changed shell must never reuse a live installation's cache.
-    release = digest(shell.encode()+wallpaper+(WEB/'offline.js').read_bytes())
+    release = digest(shell.encode()+wallpaper+(WEB/'offline.js').read_bytes()+b''.join(optional.values()))
     parts = {
         'release': bytes.fromhex(release),
         'js': b'\n'.join((WEB / file).read_bytes() for file in scripts),
@@ -48,25 +59,25 @@ def build(wasm, output):
     files = {'index.html':html, f'core/{identity}.bin':bundle, 'battle_surround.jpg':wallpaper}
     releases = {name:digest(data) for name,data in files.items()}
     worker = (WEB / 'offline.js').read_text().replace('@BUNDLE_HASH@', identity)
-    files['offline.js'] = worker.replace('@RELEASE_FILES@', json.dumps(releases)).encode()
-    raw = sum(map(len, files.values()))
-    # The offline worker may fetch the shell and wallpaper once more.
-    duplicate = len(html) + len(wallpaper)
-    wire = sum(len(gzip.compress(data, 6)) if not name.endswith('.jpg') else len(data) for name,data in files.items())
+    worker = worker.replace('@RELEASE_FILES@', json.dumps(releases))
+    extras = {name:digest(data) for name,data in optional.items()}
+    files['offline.js'] = worker.replace('@OPTIONAL_FILES@', json.dumps(extras)).encode()
+    raw, wire, total, installed = transfer(files)
     print(f'Web initial resources: {raw:,} bytes, estimated gzip transfer: {wire:,} bytes')
-    print(f'With offline install: {raw+duplicate:,} bytes, gzip {wire+len(gzip.compress(html, 6))+len(wallpaper):,}')
-    if raw + duplicate >= 1_000_000:
+    print(f'With offline install: {total:,} bytes, gzip {installed:,}')
+    if wire > 310_000:
+        raise ValueError('Web initial transfer exceeds 310 KB gzip')
+    if total >= 1_000_000:
         raise ValueError('First download must be smaller than 1 MB without HTTP compression')
-    if wire + len(gzip.compress(html, 6)) + len(wallpaper) > 352_000:
+    if installed > 352_000:
         raise ValueError('Web initial transfer exceeds gzip budget')
     with ZipFile(output,'w',compression=ZIP_DEFLATED,compresslevel=9) as archive:
         for name,data in files.items():
             archive.writestr(name,data)
-        for name in ('battle_stars.jpg','battle_symbols.jpg'):
-            archive.write(RES / 'drawable-nodpi' / name, name)
+        for name,data in optional.items():
+            archive.writestr(name,data)
         for file in (ROOT / 'LICENSE', ROOT / 'core/NOTICE', RUNTIME / 'Menu-Font-LICENSE.txt'):
             archive.write(file,'licenses/' + file.name)
-
 
 
 if __name__ == '__main__':

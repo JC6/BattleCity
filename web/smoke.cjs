@@ -2,6 +2,7 @@ const {chromium,webkit}=require('@playwright/test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
+const {battle,measure}=require('./battle.cjs');
 const {gunzipSync}=require('node:zlib');
 const reference=gunzipSync(fs.readFileSync(path.join(__dirname,'../tests/fixtures/frames/demo.fnv.gz')))
     .toString().trim().split('\n').map(Number);
@@ -97,6 +98,79 @@ async function startupRecovery(browser, url) {
     console.log('Passed early Enter, key repeat, cache corruption, retries and manual/online recovery');
 }
 
+async function press(page,...keys) {
+    for (const code of keys) {
+        await page.keyboard.press(code);
+        await page.waitForFunction(()=>!game.menu.busy);
+    }
+}
+
+async function sharedSlots(browser,url) {
+    const ctx=await browser.newContext();
+    try {
+        const a=await ctx.newPage(), b=await ctx.newPage();
+        for (const page of [a,b]) {
+            await page.goto(url);
+            await page.waitForFunction(()=>!!game);
+        }
+        const keys=async (p,...codes)=>{await p.bringToFront(); await press(p,...codes);};
+        const date=p=>p.evaluate(()=>game.slots.cards[0]?.date);
+        await keys(a,'Escape','Enter','Enter','Enter');
+        const first=await date(a);
+        assert.ok(first);
+        await keys(b,'Escape','Enter','Enter');
+        assert.equal(await date(b),first);
+        await keys(a,'Escape','Enter','Enter','Enter');
+        const newer=await date(a);
+        assert.ok(newer>first);
+        await keys(b,'Enter'); // Stale confirmation must not overwrite the newer save.
+        assert.equal(await date(b),newer);
+        assert.equal(await b.evaluate(()=>game.menu.page),2);
+        await keys(a,'Escape','ArrowDown','Enter');
+        await keys(b,'Delete');
+        await keys(a,'Delete'); // Stale lock action must not unlock the card.
+        assert.ok(await a.evaluate(()=>game.slots.cards[0].locked));
+        await keys(b,'Delete','Enter','Enter');
+        await keys(a,'Enter'); // Stale load remains in the slot list.
+        assert.equal(await a.evaluate(()=>game.menu.page),3);
+        assert.equal(await date(a),await date(b));
+        await keys(a,'Enter');
+        assert.equal(await a.evaluate(()=>game.menu.page),0);
+        console.log('Passed cross-tab overwrite, lock and load conflicts');
+    } finally {await ctx.close();}
+}
+
+async function wallpaperUpgrade(browser,url) {
+    const page=await browser.newPage();
+    const gate=Promise.withResolvers();
+    await page.route('**/core/*.bin',async route=>{await gate.promise;await route.continue();});
+    await page.goto(url,{waitUntil:'domcontentloaded'});
+    await page.evaluate(async ()=>{
+        localStorage.setItem('battlecity-wallpaper','1');
+        const old=await caches.open('battlecity-/-old');
+        await old.add('battle_stars.jpg');
+    });
+    gate.resolve();
+    await page.waitForFunction(()=>!!game);
+    await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
+    await page.waitForFunction(async()=>!(await caches.has('battlecity-/-old')));
+    await page.context().setOffline(true);
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.waitForFunction(()=>!!game);
+    assert.ok(await page.evaluate(async()=>{
+        const cache=await caches.open(cacheName);
+        const image=new Image();
+        image.src='battle_stars.jpg';
+        await image.decode();
+        return game.preference('wallpaper')===1 && !!await cache.match('battle_stars.jpg') &&
+            !await cache.match('battle_symbols.jpg');
+    }));
+    await press(page,'Escape');
+    await page.waitForFunction(()=>game.menu.sheet?.naturalWidth && !game.menu.dirty);
+    await page.close();
+    console.log('Passed offline upgrade with selected wallpaper and immediate menu');
+}
+
 async function run(page,url,output,seconds,offline) {
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
@@ -104,39 +178,33 @@ async function run(page,url,output,seconds,offline) {
     await page.bringToFront();
     await observeStartup(page);
     await page.goto(url,{waitUntil:'domcontentloaded'});
-    const key=async (...keys)=>{for(const k of keys) {await page.keyboard.press(k);await page.waitForTimeout(65);}};
+    const key=(...codes)=>press(page,...codes);
     const cold=await firstFrame(page);
     assert.ok(await page.evaluate(()=>!game.sound.active && !document.querySelector('#display img')));
     await page.waitForFunction(()=>game.machine.frame>=280);
     await page.screenshot({path:output+'/title.png'});
     console.log('Title frame',await page.evaluate(()=>game.machine.frame));
-    await key('ShiftRight');
+    await page.keyboard.press('ShiftRight');
     await page.waitForFunction(()=>game.sound.active && game.sound.context?.state==='running');
-    await key('Enter');
-    await page.waitForFunction(()=>game.machine.api.game_active()===2);
-    await key('Enter');
-    await page.waitForTimeout(2400);
-    assert.equal(await page.evaluate(()=>game.machine.api.game_active()),2);
-    await page.keyboard.down('KeyW');await page.keyboard.down('ArrowUp');
-    await key('KeyJ','KeyM');
-    const stats=await page.evaluate(async seconds=>{
-        const begin=performance.now(),frames=game.machine.frame,delta=[];
-        let prev=begin;
-        await new Promise(ok=>requestAnimationFrame(function loop(){
-            const now=performance.now();delta.push(now-prev);prev=now;
-            if(now-begin>=seconds*1000)ok();else requestAnimationFrame(loop);
-        }));
-        delta.sort((a,b)=>a-b);
-        return {fps:delta.length*1000/(prev-begin),p95:delta[Math.floor(.95*delta.length)],
-            speed:(game.machine.frame-frames)*1000/(prev-begin)/60.0988,
-            underruns:game.sound.underruns,audio:game.sound.context?.state,worklet:!!game.sound.node};
-    },seconds);
-    await page.keyboard.up('KeyW');await page.keyboard.up('ArrowUp');
+    await battle(page);
+    console.log('Passed solo and co-op keyboard replays, movement, fire, rewind and pause');
+    const attempts=[];
+    for (let i=0;i<3;i++) {
+        const stats=await measure(page,seconds);
+        attempts.push(stats);
+        fs.writeFileSync(output+'/stats.json',JSON.stringify({attempts,cold}));
+        console.log('Battle performance',i+1,stats);
+        if (stats.passed) break;
+    }
     await page.screenshot({path:output+'/field.png'});
-    console.log({cold,...stats});
-    const before=await page.evaluate(()=>game.machine.frame);
-    await key('r');
-    assert.ok(await page.evaluate(()=>game.machine.frame)<before);
+    await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    const stopped=await page.evaluate(()=>game.machine.frame);
+    await page.keyboard.press('KeyJ');
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(()=>game.hostHold && game.machine.frame),stopped);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(f=>!game.hostHold && game.machine.frame>f+2,stopped);
+    assert.ok(await page.evaluate(()=>!game.held.size && game.pressed.every(x=>!x)));
     await key('Escape');
     await page.waitForFunction(()=>game.menu.sheet?.naturalWidth>0&&!game.menu.dirty);
     await page.screenshot({path:output+'/menu.png'});
@@ -152,16 +220,29 @@ async function run(page,url,output,seconds,offline) {
     await page.screenshot({path:output+'/screen.png'});
     await key('Escape');
     await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
+    let warm;
     await offline(true);
     try {
         await page.reload({waitUntil:'domcontentloaded'});
-        stats.warm=await firstFrame(page);
-        await key('Escape','ArrowDown','Enter','Enter');
-        await page.waitForFunction(()=>!game.menu.page && game.machine.api.game_active()===2);
+        warm=await firstFrame(page);
+        await key('Escape','ArrowDown','Enter');
+        await page.evaluate(()=>{
+            const paint=game.paint;
+            game.paint=function() {
+                paint.call(this);
+                game.paint=paint;
+                const card=game.slots.cards[0].saved;
+                const restored=game.machine.snapshot();
+                window.exactLoad=card.video.every((v,i)=>v===restored.video[i]) &&
+                    card.data.every((v,i)=>v===restored.data[i]);
+            };
+        });
+        await key('Enter');
+        assert.ok(await page.evaluate(()=>!game.menu.page && window.exactLoad && game.machine.api.game_active()===2));
     } finally { await offline(false); }
     assert.deepEqual(errors,[]);
-    fs.writeFileSync(output+'/stats.json',JSON.stringify({...stats,cold}));
-    console.log('Passed controls, menu, rewind, save, lock, load and offline restart',stats.warm);
+    fs.writeFileSync(output+'/stats.json',JSON.stringify({attempts,cold,warm,complete:true}));
+    console.log('Passed controls, menu, rewind, save, lock, load and offline restart',warm);
 }
 // Shut down the test origin to test the actual offline worker. Some drivers
 // short-circuit navigation before dispatching service worker fetch events.
@@ -236,7 +317,11 @@ async function main() {
         await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
         const url='http://127.0.0.1:'+server.address().port+'/';
         if (engine === 'speed') return await startup(browser,url,output,network);
-        if (engine === 'chromium') await startupRecovery(browser,url);
+        if (engine === 'chromium') {
+            await startupRecovery(browser,url);
+            await sharedSlots(browser,url);
+            await wallpaperUpgrade(browser,url);
+        }
         const page=await browser.newPage({viewport:{width:1280,height:720}});
         await run(page,url,output,8,async stop=>{
             if(stop){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}

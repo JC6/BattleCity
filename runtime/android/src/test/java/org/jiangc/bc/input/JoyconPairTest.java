@@ -13,6 +13,32 @@ public class JoyconPairTest {
     private void right(int id,String descriptor){hub.connect(id,descriptor,JOYCON_RIGHT);}
     private InputHub.Controller pair(){left(1,"left");right(2,"right");assertEquals(0,hub.join(2));return hub.playerController(0);}
     private void center(int id){hub.axes(id,0,0,0,0,.25f);}
+    @Test public void titleFreesIncompletePairForPro(){
+        pair();
+        assertEquals(0,hub.disconnect(1));
+        hub.prepareMenu();
+        hub.connect(3,"pro",SWITCH_PRO);
+        hub.key(3,1,START,true,false);
+        assertEquals(1,hub.joinActiveControllers());
+        assertTrue(hub.playerController(0).isNintendo());
+        assertTrue(hub.playerController(0).startHeld());
+        assertEquals(0,hub.player(3));
+        assertEquals(-1,hub.player(2));
+    }
+    @Test public void onlyTitlePromotesSecondPlayerAfterFirstPairDisconnects(){
+        pair();
+        hub.connect(3,"pro",SWITCH_PRO);
+        assertEquals(1,hub.join(3));
+        assertEquals(0,hub.disconnect(2));
+        assertEquals(2,hub.joinActiveControllers());
+        assertEquals(1,hub.player(3));
+        hub.prepareMenu();
+        assertEquals(1,hub.joinActiveControllers());
+        assertEquals(0,hub.player(3));
+        right(4,"right");
+        assertEquals(1,hub.join(4));
+        assertEquals(0,hub.player(3));
+    }
     @Test public void oneHalfCannotJoinOrCountAsAPlayer(){
         left(1,"left");assertEquals(-1,hub.join(1));assertFalse(hub.hasPlayers(1));assertNull(hub.playerController(0));assertTrue(hub.joyconProblem().contains("缺右"));
         right(2,"right");assertFalse(hub.hasPlayers(2));assertFalse(hub.hasPlayers(1));

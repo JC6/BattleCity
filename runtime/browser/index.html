@@ -78,7 +78,7 @@ async function load() {
     let offset = 4 + header;
     const files = {};
     for (const [name,size] of Object.entries(sizes)) {
-        files[name] = bytes.slice(offset,offset+size);
+        files[name] = bytes.subarray(offset,offset+size);
         offset += size;
     }
     const url = URL.createObjectURL(new Blob([files.js], {type:"text/javascript"}));

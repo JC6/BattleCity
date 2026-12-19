@@ -35,7 +35,7 @@ android {
         minSdk = 34
         targetSdk = 34
         versionCode = 4
-        versionName = '2.2.0'
+        versionName = providers.fileContents(rootProject.layout.projectDirectory.file('../../VERSION')).asText.get().trim()
         ndk { abiFilters.add(abi) }
     }
     sourceSets.main.jniLibs.srcDir(nativeDir)

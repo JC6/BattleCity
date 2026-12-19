@@ -58,7 +58,11 @@ export class Game {
             if (key === 'picture') this.canvas.style.imageRendering = value & 1 ? 'auto' : 'pixelated';
             if (key === 'wallpaper' && (value === 1 || value === 2)) {
                 const name = value === 1 ? 'battle_stars.jpg' : 'battle_symbols.jpg';
-                try { caches.open(cacheName).then(cache => cache.add(name)).catch(() => {}); } catch {}
+                try {
+                    caches.open(cacheName).then(async cache => {
+                        if (!await cache.match(name)) await cache.add(name);
+                    }).catch(() => {});
+                } catch {}
             }
         }
         return Number(node.dataset[attr] || 0);
@@ -107,13 +111,6 @@ export class Game {
             this.pressed[0] |= buttons[code][0];
             this.pressed[1] |= buttons[code][1];
         }
-    }
-
-    restore(saved) {
-        if (!this.machine.restore(saved)) return false;
-        this.resume();
-        this.paint();
-        return true;
     }
 
     step() {

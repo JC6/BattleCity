@@ -20,7 +20,7 @@ public final class GameActivity extends Activity implements ControllerManager.Li
     private static native void sound(boolean running);
     private static native int advance(int frames, int buttons, int held, int picture);
     private static native int command(int key, int used, int locks);
-    private static native void rewind();
+    private static native int rewind();
     static native float[] layout(int display,int picture,int wall,int used,int locks);
     static native byte[] snapshot(boolean image);
     static native boolean restore(byte[] data);
@@ -46,7 +46,7 @@ public final class GameActivity extends Activity implements ControllerManager.Li
         display = preferences.getInt("mode",0);
         picture = preferences.getInt("picture",0);
         wall = preferences.getInt("wallpaper",0);
-        devices = new ControllerManager(this,this,false);
+        devices = new ControllerManager(this,this);
         root = new FrameLayout(this);
         applyWallpaper();
         surface = new SurfaceView(this);
@@ -99,7 +99,7 @@ public final class GameActivity extends Activity implements ControllerManager.Li
         if (next==0 || time-next>1e9) next=time;
         if (time>=next) {
             int count=Math.min(5,1+(int)((time-next)/STEP));
-            participants=advance(count,held|pressed,held,picture);
+            setParticipants(advance(count,held|pressed,held,picture));
             pressed=0;
             next+=count*STEP;
         }
@@ -152,6 +152,17 @@ public final class GameActivity extends Activity implements ControllerManager.Li
         return (devices!=null && devices.motion(e)) || super.dispatchGenericMotionEvent(e);
     }
 
+    private void prepareTitle() {
+        devices.hub.prepareMenu();
+        devices.hub.clear();
+        held=pressed=resumePlayer=0;
+        resumePressed=false;
+    }
+    private void setParticipants(int count) {
+        if (count==0 && participants!=0) prepareTitle();
+        participants=count;
+    }
+
     private void interrupt(int player) {
         if (participants>0 && player<participants) {
             holding=true;
@@ -163,13 +174,14 @@ public final class GameActivity extends Activity implements ControllerManager.Li
         schedule();
     }
     @Override public void onControllerDisconnected(int player) {
-        if (player<participants) interrupt(player);
+        if (participants==0) prepareTitle();
+        else if (player<participants) interrupt(player);
     }
     private boolean canResume() {
         if (!resumed || !hasWindowFocus()) return false;
         for (int i=0;i<participants;++i) {
             InputHub.Controller pad=devices.hub.playerController(i);
-            if (pad==null || !pad.readyForResume() || (i!=resumePlayer && pad.held().contains(Button.START))) return false;
+            if (pad==null || !pad.readyForResume() || (i!=resumePlayer && pad.startHeld())) return false;
         }
         return true;
     }
@@ -180,6 +192,10 @@ public final class GameActivity extends Activity implements ControllerManager.Li
 
     private int connected;
     @Override public void onInputChanged() {
+        if (!resumed || !hasWindowFocus()) {
+            devices.hub.clear();
+            return;
+        }
         int mask=devices.hub.joinActiveControllers();
         if (mask!=connected) {
             connected=mask;
@@ -187,7 +203,7 @@ public final class GameActivity extends Activity implements ControllerManager.Li
         }
         if (holding) {
             if (!canResume()) resumePressed=false;
-            if (resumePressed && !devices.hub.playerController(resumePlayer).held().contains(Button.START)) {
+            if (resumePressed && !devices.hub.playerController(resumePlayer).startHeld()) {
                 resumePressed=holding=false;
                 resumePlayer=0;
                 devices.hub.clear();
@@ -200,7 +216,7 @@ public final class GameActivity extends Activity implements ControllerManager.Li
             InputHub.Controller pad=devices.hub.playerController(i);
             if (pad==null) continue;
             EnumSet<Button> keys=pad.portButtons();
-            boolean nintendo=devices.hub.device(pad.deviceIds().get(0)).profile.isNintendo();
+            boolean nintendo=pad.isNintendo();
             int bits=0;
             for (Button key:keys) {
                 bits |= switch(key) {
@@ -234,8 +250,14 @@ public final class GameActivity extends Activity implements ControllerManager.Li
             else if ((both&128)!=0) menuKey(6);
             else if ((edge&(1<<18))!=0) menuKey(8);
             else if ((both&3)!=0) menuKey((both&1)!=0?7:2);
-        } else if ((edge & (1<<17))!=0) rewind();
-        else if (running) pressed|=edge&65535;
+        } else if (running && (edge & (1<<17))!=0) {
+            int count=rewind();
+            if (count>=0) {
+                setParticipants(count);
+                devices.hub.clear();
+                held=pressed=0;
+            }
+        } else if (running) pressed|=edge&65535;
     }
 
     void menuKey(int key) {
@@ -244,9 +266,13 @@ public final class GameActivity extends Activity implements ControllerManager.Li
         int action=state>>>16,index=(state>>4)&15;
         boolean close=switch(action) {
             case 1 -> menu.save((state>>12)&15);
-            case 2 -> menu.load(index);
+            case 2 -> {
+                if (!menu.load(index)) yield false;
+                setParticipants(advance(0,0,0,picture));
+                yield true;
+            }
             case 3 -> { menu.toggle(index); yield false; }
-            case 4 -> { participants=0; yield true; }
+            case 4 -> { setParticipants(0); yield true; }
             case 5 -> { display=index; resize(root.getWidth(),root.getHeight()); yield false; }
             case 6 -> { wall=index; applyWallpaper(); yield false; }
             case 7 -> { picture^=1<<(index-4); yield false; }

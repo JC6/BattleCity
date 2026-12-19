@@ -19,9 +19,10 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       WASM_CLANG: /usr/bin/clang++-18
-      PACKAGE: build/battlecity/2.2.0
     steps:
       - uses: actions/checkout@v6
+      - name: Locate versioned packages
+        run: echo "PACKAGE=build/battlecity/$(cat VERSION)" >> "$GITHUB_ENV"
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -36,7 +37,7 @@ jobs:
       - name: Check the core and package Web
         run: |
           bash tools/build.sh test | tee build-test.log
-          bash tools/build.sh web | tee build-web.log
+          bash tools/build.sh web
           unzip -q "$PACKAGE/BattleCity-Web.zip" -d build/site
         shell: bash
       - name: Test keyboard, audio, saves and offline restart
@@ -63,21 +64,15 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           bash tools/build.sh android
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$PACKAGE/BattleCity.apk"
-          python3 tools/report.py "$PACKAGE" build runtime/android/build/test-results/testDebugUnitTest build-test.log
-      - uses: actions/upload-artifact@v7
+      - name: Summarize checks and enforce performance targets
+        if: always()
+        run: |
+          python3 tools/report.py "$PACKAGE" build runtime/android/build/test-results/testDebugUnitTest build-test.log >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload BattleCity.apk
+        uses: actions/upload-artifact@v7
         with:
-          name: game-web
-          path: ${{ env.PACKAGE }}/BattleCity-Web.zip
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        with:
-          name: game-tv-armeabi-v7a
           path: ${{ env.PACKAGE }}/BattleCity.apk
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        with:
-          name: acceptance
-          path: ${{ env.PACKAGE }}/Acceptance.html
+          archive: false
           if-no-files-found: error
       - if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5

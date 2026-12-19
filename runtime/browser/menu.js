@@ -1,6 +1,6 @@
 // The same BDC bitmap font as the TV. Expand the packed glyphs once, on demand.
 function bitmapFont() {
-    const data = new DataView(assets.font.buffer);
+    const data = new DataView(assets.font.buffer, assets.font.byteOffset, assets.font.byteLength);
     const count = data.getUint32(20), height = data.getUint16(24);
     let at = 32 + count * 16;
     const glyphs = new Map();
@@ -58,7 +58,6 @@ class Menu {
         this.sheets = new Map();
         this.dirty = true;
         window.addEventListener('resize', () => { this.dirty = true; });
-        game.slots.ready.then(() => { this.dirty = true; });
     }
 
     image(type, data) {
@@ -95,20 +94,21 @@ class Menu {
         }
         this.busy = true;
         try {
-            if ((key===7 || key===8) && (prior===2 || prior===3)) await g.slots.ready;
             const action = this.api.game_menu(key,this.mask(),this.mask(true));
             if (!this.page) return this.close();
+            if (!prior || (prior === 1 && (this.page === 2 || this.page === 3)))
+                await g.slots.refresh();
             if (this.page === 9 && prior !== 9) {
                 this.distance = this.hold = 0;
                 this.previous = performance.now();
             }
             const slot = this.api.menu_state() >> 12, i = this.index;
             if (action === 1) {
-                const saved = g.machine.snapshot();
-                if (await g.slots.write(slot,{saved,date:Date.now(),locked:false})) this.close();
+                if (await g.slots.access(slot,'save',g.machine.snapshot())) this.close();
+                else this.api.game_menu(2,this.mask(),this.mask(true));
             } else if (action === 2) {
-                if (g.restore(g.slots.cards[i].saved)) this.close();
-            } else if (action === 3) await g.slots.write(i,null);
+                if (await g.slots.access(i,'load') && g.machine.restore(g.slots.cards[i].saved)) this.close();
+            } else if (action === 3) await g.slots.access(i,'lock');
             else if (action === 4) { g.reset(); this.close(); }
             else if (action === 5) g.preference('display',i);
             else if (action === 6) g.preference('wallpaper',i);

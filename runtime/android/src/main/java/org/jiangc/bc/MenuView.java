@@ -49,14 +49,8 @@ final class MenuView extends View {
             boolean large=getHeight()>720 || host.getResources().getDisplayMetrics().heightPixels>720;
             scale=large?1.5f:1;
             atlas=image(large?"menu-1080.png":"menu-720.png");
-            for(int i=0;i<3;i++) walls[i]=image("wall"+i+".jpg");
             JSONArray strings=new JSONArray(new String(resource("labels.json"),java.nio.charset.StandardCharsets.UTF_8));
             for(int i=0;i<labels.length;i++)labels[i]=strings.getString(i);
-            JSONArray lines=new JSONArray(new String(resource("staff.json"),java.nio.charset.StandardCharsets.UTF_8));
-            for(int i=0;i<lines.length();i++){
-                JSONArray row=lines.getJSONArray(i);
-                credits.add(new Credit(row.getInt(0),row.getInt(1),row.getString(2)));
-            }
             readFont(ByteBuffer.wrap(resource("menu-regular.bdc")));
         } catch(IOException|JSONException e) { throw new IllegalStateException("Menu assets",e); }
         for(int i=0;i<4;i++)cards[i]=read(i);
@@ -149,6 +143,17 @@ final class MenuView extends View {
     boolean load(int i){return cards[i]!=null&&GameActivity.restore(cards[i].data);}
 
     void showPage(int value,int mask) {
+        try {
+            if(value==7 && walls[0]==null)
+                for(int i=0;i<walls.length;i++) walls[i]=image("wall"+i+".jpg");
+            if(value==9 && credits.isEmpty()){
+                JSONArray lines=new JSONArray(new String(resource("staff.json"),java.nio.charset.StandardCharsets.UTF_8));
+                for(int i=0;i<lines.length();i++){
+                    JSONArray row=lines.getJSONArray(i);
+                    credits.add(new Credit(row.getInt(0),row.getInt(1),row.getString(2)));
+                }
+            }
+        } catch(IOException|JSONException e) { throw new IllegalStateException("Menu assets",e); }
         if(value==9&&page!=9){distance=0;ended=0;previous=android.os.SystemClock.uptimeMillis();}
         page=value;connected=mask;
         setVisibility(page==0?GONE:VISIBLE);

@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
-project(BattleCity VERSION 2.2.0 LANGUAGES CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+file(STRINGS VERSION battlecity_version LIMIT_COUNT 1)
+project(BattleCity VERSION "${battlecity_version}" LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
