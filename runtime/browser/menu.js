@@ -76,6 +76,7 @@ class Menu {
     }
     close() {
         this.api.game_menu(11,0,0);
+        this.preview = null;
         this.game.resume();
         this.game.paint();
     }
@@ -137,15 +138,14 @@ class Menu {
         this.box(0,0,1280,720,'#0a0a0a');
         if (this.page === 9) return this.credits();
         const g=this.game, picture=g.preference('picture');
-        const ptr=this.api.menu_layout(g.preference('display'),picture,g.preference('wallpaper'),this.mask(),this.mask(true));
+        const ptr=this.api.menu_layout(g.preference('display'),picture,g.preference('wallpaper'),
+            this.mask(),this.mask(true),innerWidth/Math.max(1,innerHeight),0);
         const list=new Float32Array(this.api.memory.buffer,ptr);
-        const colors=['black','#033278','#58bfff','#03184e','#000002','#0004'];
+        const colors=['black','#033278','#58bfff','#03184e','#000002','white','#80ade7'];
         for (let pos=1;pos<=list[0]*9;pos+=9) {
             const [kind,x,y,w,h,a,b,c,d]=list.subarray(pos,pos+9);
-            if (kind===1 || kind===6) {
-                ctx.imageSmoothingEnabled=kind===1 || !!(picture&1);
+            if (kind===1) {
                 this.sprite(a,b,c,d,x,y,w,h);
-                ctx.imageSmoothingEnabled=true;
             } else if (kind===2) this.box(x,y,w,h,colors[a],b);
             else if (kind===3) {
                 let text=assets.labels[a].replace('%d',b);
@@ -153,18 +153,33 @@ class Menu {
                     const date=new Date(g.slots.cards[b].date);
                     text=[date.getFullYear(),date.getMonth()+1,date.getDate()].map(v=>String(v).padStart(2,'0')).join('/');
                 }
-                this.label(text,x,y,w,a===7?colors[2]:'white');
+                this.label(text,x,y,w,colors[c]);
             } else if (kind===4) {
-                const card=g.slots.cards[a];
-                const shot=document.createElement('canvas');
-                shot.width=256; shot.height=240;
-                shot.getContext('2d').putImageData(new ImageData(card.saved.video,256,240),0,0);
-                ctx.drawImage(shot,x,y,w,h);
+                const video=g.slots.cards[a].saved.video;
+                ctx.drawImage(this.frame(new ImageData(video.subarray(8*256*4,232*256*4),256,224)),x,y,w,h);
             } else if (kind===5) {
                 this.walls ??= [0,1,2].map(i=>this.image('jpeg',assets['wall'+i]));
                 if (this.walls[a]?.naturalWidth) ctx.drawImage(this.walls[a],x,y,w,h);
+            } else if (kind===6) {
+                // The game clock is stopped. All five previews share the same visible frame.
+                if (!this.preview || this.scan !== (picture & 2)) {
+                    this.scan = picture & 2;
+                    this.api.game_framebuffer(this.scan);
+                    this.preview = this.frame(g.image);
+                }
+                ctx.imageSmoothingEnabled=!!(picture&1);
+                ctx.drawImage(this.preview,x,y,w,h);
+                ctx.imageSmoothingEnabled=true;
             }
         }
+    }
+
+    frame(image) {
+        const frame=document.createElement('canvas');
+        frame.width=image.width;
+        frame.height=image.height;
+        frame.getContext('2d').putImageData(image,0,0);
+        return frame;
     }
 
     sprite(u,v,w,h,x,y,dw=w,dh=h) {

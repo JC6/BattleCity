@@ -145,7 +145,6 @@ def art(logo_map):
         tile(442+phase, [''.join('3' if abs(2*x-7)+abs(2*y-7)<radius else
                                  '2' if abs(2*x-7)==abs(2*y-7)<=radius else '0'
                                  for x in range(8)) for y in range(8)])
-    tile(441, ['33333333','30000003','30000003','30000003','30000003','30000003','30000003','33333333'])
     for kind, name in enumerate(('star', 'helmet', 'timer', 'tank', 'grenade', 'shovel')):
         square(384 + 4*kind, colors(assets['POWER_UP_BITMAPS'][name], dict(zip('.CSW','0123'))))
     explosions=[colors(rows,{'.':'0','D':'1','R':'2','W':'3'}) for rows in bitmap('EXPLOSION_FRAMES')]
@@ -182,7 +181,7 @@ def art(logo_map):
         raw = index + 8 if index < 184 else index - 64
         column(raw, effect_tile(index), effect_tile(index+2))
         column(raw ^ 128, effect_tile(index+1), effect_tile(index+3))
-    singles = {184:0, 254:2, 255:4, 186:6, 187:53, 188:55, 185:72}
+    singles = {184:0, 254:2, 255:4, 186:6, 187:53, 188:55}
     singles.update((189+i, 196+i) for i in range(5))
     singles.update((194+i, 85+i) for i in range(4))
     singles.update((198+i, 101+i) for i in range(4))

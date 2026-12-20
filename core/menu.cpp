@@ -10,7 +10,7 @@ void push(int p) { stack[++depth] = {p, 0}; }
 
 // Fixed 1280x720 design grid. Each draw command has a kind, destination,
 // and four arguments. Both hosts rasterize the same list with their native canvas.
-float commands[1 + 9 * 512];
+float commands[1 + 9 * 64];
 int count;
 void draw(int kind, float x, float y, float w, float h, float a = 0, float b = 0, float c = 0,
           float d = 0) {
@@ -36,7 +36,9 @@ void focus(float x, float y, float w, float h) {
     for (int j = 0; j < 2; j++)
       sprite(12 + i * 216, 2218 + j * 209, 24, 24, x - 14 + i * (w + 4), y - 14 + j * (h + 4));
 }
-void label(int id, int x, int y, int size, int arg = 0) { draw(3, x, y, size, 0, id, arg); }
+void label(int id, int x, int y, int size, int arg = 0, int color = 5) {
+  draw(3, x, y, size, 0, id, arg, color);
+}
 void system_page(int page, int index, int occupied, int locked) {
   constexpr int highlight[][6] = {{0, 2128, 340, 82, 470, 98},
                                   {342, 2128, 340, 80, 470, 166},
@@ -75,23 +77,31 @@ void system_page(int page, int index, int occupied, int locked) {
   if (index) {
     box(530, 390, 190, 40, 3);
     label(6, 570, 408, 25);
-    label(7, 688, 408, 25);
+    label(7, 688, 408, 25, 0, 2);
   }
 }
-void preview(bool wallpaper, int id, float x, float y, bool large, int picture) {
+void preview(bool wallpaper, int id, float x, float y, bool large, float aspect) {
   if (wallpaper) {
     float w = large ? 284 : 160, h = large ? 162 : 93;
     draw(5, x - w / 2, y - h / 2, w, h, id);
   } else {
-    constexpr int widths[] = {76, 86, 65, 134}, heights[] = {56, 75, 56, 75};
-    float w = widths[id] * (large ? 164.f / 86 : 1), h = heights[id] * (large ? 144.f / 75 : 1);
-    draw(6, x - w / 2, y - h / 2, w, h, 1096, 2310, 124, 106);
-    if (picture & 2)
-      for (int row = 1; row < h; row += 2)
-        box(x - w / 2, y - h / 2 + row, w, 1, 5);
+    // Fit the host viewport in the preview, then apply its game display mode.
+    float h = large ? 144 : 81;
+    if (aspect > 16.f / 9)
+      h *= (16.f / 9) / aspect;
+    float w = h * aspect;
+    if (id != 3) {
+      float ratio = id == 2 ? 256.f / 224 : 4.f / 3;
+      if (id != 1)
+        h *= .83f;
+      if (w > h * ratio)
+        w = h * ratio;
+      h = w / ratio;
+    }
+    draw(6, x - w / 2, y - h / 2, w, h);
   }
 }
-void settings(int page, int index, int mode, int picture) {
+void settings(int page, int index, int mode, int picture, float aspect) {
   if (page == Settings) {
     sprite(0, 606, 1092, 490, 94, 92);
     if (index < 4)
@@ -120,18 +130,66 @@ void settings(int page, int index, int mode, int picture) {
       if (index == 4 + i)
         focus(800, 145 + 42 * i, 216, 30);
     }
-  box(505, 142, 270, 153);
-  preview(wall, mode, 640, 219, true, picture);
+  preview(wall, mode, 640, 219, true, aspect);
   for (int i = 0; i < 4; i++) {
     float x = 218 + 221.44f * i;
-    sprite(i == mode ? 690 : 898, 2310, 198, 120, x - 10, 350);
-    box(x + 13, 366, 154, 88);
-    preview(wall, i, x + 90, 410, false, picture);
+    box(x, 357, 180, 106, i == mode ? 6 : 1, 12);
+    box(x + 8, 361, 164, 98, 0, 8);
+    preview(wall, i, x + 90, 410, false, aspect);
     if (index == i)
       focus(x, 357, 180, 106);
   }
   if (index == counts[page] - 1)
     focus(472, 554, 336, 44);
+}
+// Label IDs follow runtime/labels.json.
+enum Hint {
+  Unlock = 8,
+  Protect,
+  Move,
+  Accept,
+  Cancel,
+  Arrows,
+  EnterKey,
+  Backspace,
+  DeleteKey,
+  X,
+  Y
+};
+void keycap(int id, int x, int width) {
+  box(x, 682, width, 26, 5, width == 28 ? 13 : 4);
+  label(id, x + width / 2, 695, 21, 0, 0);
+}
+void footer(int page, int index, int occupied, int locked, int controls) {
+  bool move = page != Controller;
+  bool protect = (page == Save || page == Load) && (occupied & (1 << index));
+  bool keyboard = controls == Keyboard;
+  int end = keyboard ? (move ? 588 : 424) : (move ? 454 : 324);
+  if (protect)
+    end += keyboard ? 182 : 136;
+  // Extend the original strip before the red end cap, leaving its outline intact.
+  draw(1, 0, 662, end, 58, 644, 1702, 12, 58);
+  sprite(1098, 1702, 76, 58, end, 662);
+  if (keyboard) {
+    if (move) {
+      keycap(Arrows, 20, 80);
+      label(Move, 137, 695, 23);
+    }
+    int x = move ? 184 : 20;
+    keycap(EnterKey, x, 66);
+    label(Accept, x + 117, 695, 23);
+    keycap(Backspace, x + 184, 118);
+    label(Cancel, x + 350, 695, 23);
+  } else {
+    sprite(644, move ? 1702 : 1760, move ? 454 : 324, 58, 0, 662);
+  }
+  if (protect) {
+    keycap(keyboard               ? DeleteKey
+           : controls == Nintendo ? Y
+                                  : X,
+           end - (keyboard ? 164 : 118), keyboard ? 76 : 28);
+    label(locked & (1 << index) ? Unlock : Protect, end - 42, 695, 23);
+  }
 }
 } // namespace
 extern "C" int menu_state() {
@@ -201,22 +259,16 @@ extern "C" int game_menu(int key, int occupied, int locked) {
     return ReadCard;
   return None;
 }
-extern "C" const float *menu_layout(int display, int picture, int wall, int occupied, int locked) {
+extern "C" const float *menu_layout(int display, int picture, int wall, int occupied, int locked,
+                                    float aspect, int controls) {
   count = 0;
   int page = stack[depth].page, i = stack[depth].index;
   if (page && page != Credits) {
     if (page <= Confirm)
       system_page(page, i, occupied, locked);
     else
-      settings(page, i, page == Wallpaper ? wall : display, picture);
-    if (page == Controller)
-      sprite(644, 1760, 400, 58, 0, 662);
-    else
-      sprite(644, 1702, 530, 58, 0, 662);
-    if ((page == Save || page == Load) && (occupied & (1 << i))) {
-      box(510, 670, 164, 50);
-      label(locked & (1 << i) ? 8 : 9, 572, 696, 24);
-    }
+      settings(page, i, page == Wallpaper ? wall : display, picture, aspect);
+    footer(page, i, occupied, locked, controls);
   }
   commands[0] = count;
   return commands;

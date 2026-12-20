@@ -1,8 +1,8 @@
+#include "game.cpp"
+#include "menu.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include "game.cpp"
-#include "menu.h"
 
 #define REQUIRE(expr)                                                                              \
   do {                                                                                             \
@@ -135,6 +135,78 @@ static void sound_test() {
     }
   }
 }
+static void editor_frame() {
+  REQUIRE(mode == EDIT && game_active() == 1);
+  REQUIRE(!memcmp(visible.colors, palettes, sizeof palettes));
+  auto pixels = game_framebuffer(0);
+  for (int y = 8; y < 232; ++y)
+    for (int x = 224; x < 256; ++x)
+      REQUIRE(pixels[y * 256 + x] == rgb[0]);
+  // The marker is the two foreground columns of the upward 1P tank.
+  for (int i = 0; i < 2; ++i) {
+    auto s = visible.sprites + i * 4;
+    REQUIRE(s[0] == 15 + cursor_y * 16 && s[3] == 16 + cursor_x * 16 + i * 8);
+    REQUIRE(s[1] == (poses[0] ^ (i * 128)) && s[2] == 0);
+  }
+}
+
+static void editor_test() {
+  game_reset();
+  auto tap = [](u8 button, int frames = 5) {
+    game_step(button, 0);
+    for (int i = 1; i < frames; ++i)
+      game_step(0, 0);
+  };
+  tap(0, 300);
+  auto begin = [&]() {
+    tap(4);
+    tap(4);
+    tap(8, 35);
+    editor_frame();
+  };
+  begin();
+  for (int code = 0; code < 14; ++code) {
+    tap(1);
+    REQUIRE(board[0] == decode(code) && design[0] == board[0]);
+    for (int q = 0; q < 4; ++q)
+      REQUIRE(visible.table[66 + (q & 1) + 32 * (q >> 1)] == field_tile(q & 1, q >> 1));
+    REQUIRE(visible.table[960] == attribute(0, 0));
+    editor_frame();
+  }
+  tap(2);
+  REQUIRE(board[0] == decode(12));
+  // Hold the brush across the row, including a repeat against the boundary.
+  for (int i = 0; i < 124; ++i)
+    game_step(128 | 1, 0);
+  tap(0);
+  REQUIRE(cursor_x == 12 && cursor_y == 0);
+  for (int i = 0; i < 13; ++i)
+    REQUIRE(board[i] == decode(12));
+  editor_frame();
+  for (int i = 0; i < 13; ++i)
+    tap(32);
+  editor_frame();
+  REQUIRE(cursor_x == 12 && cursor_y == 12);
+  tap(1);
+  REQUIRE(board[168] == decode(12));
+  for (int i = 0; i < 6; ++i)
+    tap(64);
+  tap(1);
+  REQUIRE(board[162] == decode(12));
+  for (int i = 0; i < 7; ++i)
+    tap(64);
+  REQUIRE(cursor_x == 0 && cursor_y == 12);
+  editor_frame();
+  tap(8, 15);
+  begin();
+  REQUIRE(board[168] == decode(12) && board[162] == decode(12));
+  tap(8, 35);
+  tap(8, 45);
+  REQUIRE(mode == CHOOSE_STAGE);
+  tap(8);
+  REQUIRE(board[168] == decode(12) && board[162] == BASE * 16 + 15);
+}
+
 static void state_test() {
   game_init(48000);
   REQUIRE(bytes > 0 && bytes <= sizeof scratch.data);
@@ -187,13 +259,15 @@ static void state_test() {
   REQUIRE(demo && players == 2 && !game_active());
   for (int f = 0; f < 125; f++)
     game_step(f == 0 || f == 95 ? 8 : f == 35 || f == 65 ? 4 : 0, 0);
-  REQUIRE(mode == EDIT && game_active() == 1);
+  editor_frame();
   save(saved);
   game_reset();
   REQUIRE(game_load(saved.data, bytes) && game_active() == 1);
+  editor_frame();
   for (int f = 0; f < 130; f++)
     game_step(0, 0);
   REQUIRE(game_rewind() && game_active() == 1);
+  editor_frame();
   game_reset();
   REQUIRE(!game_active());
   // Editor access after a two-player game must also require just one pad.
@@ -228,6 +302,14 @@ static void menu_test() {
   press(Choose);
   press(Choose);
   REQUIRE((menu_state() & 15) == Save);
+  for (int input = Keyboard; input <= Nintendo; ++input) {
+    auto list = menu_layout(0, 0, 0, 1, 1, 16.f / 9, input);
+    int count = int(list[0]);
+    REQUIRE(count > 1 && count < 64);
+    auto key = list + 1 + 9 * (count - 2);
+    REQUIRE(key[0] == 3 && key[5] == 16 + input); // Delete, X, Y
+    REQUIRE(key[9] == 3 && key[14] == 8);         // Unlock
+  }
   REQUIRE(press(Lock) == ToggleLock);
   press(Right);
   press(Choose);
@@ -240,7 +322,20 @@ static void menu_test() {
     press(Choose);
     press(Choose);
     for (int i = 0; i < 7; i++) {
-      REQUIRE(menu_layout(3, picture, 0, 15, 15)[0] < 512);
+      auto list = menu_layout(3, picture, 0, 15, 15, 16.f / 9, Keyboard);
+      int previews = 0, corners = 0;
+      for (int j = 0; j < list[0]; j++) {
+        auto item = list + 1 + 9 * j;
+        if (item[0] == 6) {
+          REQUIRE(item[3] > 0 && item[4] > 0);
+          if (!previews)
+            REQUIRE(item[3] == 256 && item[4] == 144);
+          previews++;
+        }
+        if (item[0] == 1 && item[3] == 24 && item[4] == 24)
+          corners++;
+      }
+      REQUIRE(previews == 5 && corners == 4);
       press(Down);
     }
     press(Close);
@@ -268,5 +363,6 @@ int main(int argc, char **argv) {
     return 0;
   }
   state_test();
+  editor_test();
   menu_test();
 }

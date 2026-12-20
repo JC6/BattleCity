@@ -21,8 +21,9 @@ public final class GameActivity extends Activity implements ControllerManager.Li
     private static native int advance(int frames, int buttons, int held, int picture);
     private static native int command(int key, int used, int locks);
     private static native int rewind();
-    static native float[] layout(int display,int picture,int wall,int used,int locks);
-    static native byte[] snapshot(boolean image);
+    static native float[] layout(int display,int picture,int wall,int used,int locks,float aspect,boolean nintendo);
+    static native byte[] snapshot();
+    static native byte[] frame(int picture);
     static native boolean restore(byte[] data);
 
     private static final double STEP = 1e9 * 655171 / 39375000;
@@ -36,6 +37,7 @@ public final class GameActivity extends Activity implements ControllerManager.Li
     private int resumePlayer, participants, held, pressed, page;
     private double next;
     int display, picture, wall;
+    boolean menuNintendo;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -235,8 +237,12 @@ public final class GameActivity extends Activity implements ControllerManager.Li
                     default -> 0;
                 };
             }
-            nextHeld|=(bits&255)<<(8*i);
-            nextHeld|=(bits&~255)<<8;
+            int port=((bits&255)<<(8*i))|((bits&~255)<<8);
+            // Use the last menu action, ignoring held buttons and game-only inputs.
+            int menuKeys=1<<16; // L
+            if (page!=0) menuKeys|=(0xf3<<(8*i))|(1<<18); // D-pad, A/B and write protection
+            if ((port & ~held & menuKeys)!=0) menuNintendo=nintendo;
+            nextHeld|=port;
         }
         int edge=nextHeld & ~held;
         held=nextHeld;

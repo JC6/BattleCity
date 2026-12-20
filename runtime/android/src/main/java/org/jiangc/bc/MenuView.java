@@ -18,7 +18,7 @@ final class MenuView extends View {
     private final Rect src=new Rect();
     private final RectF dst=new RectF();
     private final Bitmap[] walls=new Bitmap[3];
-    private final String[] labels=new String[10];
+    private String[] labels;
     private final Map<Integer,Glyph> glyphs=new HashMap<>();
     private final List<Credit> credits=new ArrayList<>();
     private int fontHeight;
@@ -26,7 +26,8 @@ final class MenuView extends View {
     private record Credit(int offset,int size,String text) {}
     private record Card(byte[] data,Bitmap preview,long date,boolean locked) {}
     private final Card[] cards=new Card[4];
-    private Bitmap atlas;
+    private Bitmap atlas,screen;
+    private int screenPicture;
     private int page,connected;
     private float scale,distance;
     private long previous,ended;
@@ -50,6 +51,7 @@ final class MenuView extends View {
             scale=large?1.5f:1;
             atlas=image(large?"menu-1080.png":"menu-720.png");
             JSONArray strings=new JSONArray(new String(resource("labels.json"),java.nio.charset.StandardCharsets.UTF_8));
+            labels=new String[strings.length()];
             for(int i=0;i<labels.length;i++)labels[i]=strings.getString(i);
             readFont(ByteBuffer.wrap(resource("menu-regular.bdc")));
         } catch(IOException|JSONException e) { throw new IllegalStateException("Menu assets",e); }
@@ -133,8 +135,8 @@ final class MenuView extends View {
         }
     }
     boolean save(int i){
-        return (cards[i]==null||!cards[i].locked) && write(i,new Card(GameActivity.snapshot(false),
-                preview(GameActivity.snapshot(true)),System.currentTimeMillis(),false));
+        return (cards[i]==null||!cards[i].locked) && write(i,new Card(GameActivity.snapshot(),
+                preview(GameActivity.frame(0)),System.currentTimeMillis(),false));
     }
     void toggle(int i){
         Card c=cards[i];
@@ -143,6 +145,11 @@ final class MenuView extends View {
     boolean load(int i){return cards[i]!=null&&GameActivity.restore(cards[i].data);}
 
     void showPage(int value,int mask) {
+        if(value==0)screen=null;
+        if(value==6 && (screen==null || screenPicture!=host.picture)){
+            screenPicture=host.picture;
+            screen=preview(GameActivity.frame(screenPicture));
+        }
         try {
             if(value==7 && walls[0]==null)
                 for(int i=0;i<walls.length;i++) walls[i]=image("wall"+i+".jpg");
@@ -177,7 +184,7 @@ final class MenuView extends View {
         }
         postInvalidateOnAnimation();
     }
-    private static final int[] COLORS={Color.BLACK,0xff033278,0xff58bfff,0xff03184e,0xff000002,0x44000000};
+    private static final int[] COLORS={Color.BLACK,0xff033278,0xff58bfff,0xff03184e,0xff000002,Color.WHITE,0xff80ade7};
     @Override protected void onDraw(Canvas canvas){
         if(page==0)return;
         canvas.drawColor(page==9?Color.BLACK:0xff0a0a0a);
@@ -185,31 +192,35 @@ final class MenuView extends View {
         canvas.translate((getWidth()-1280*zoom)/2,(getHeight()-720*zoom)/2);
         canvas.scale(zoom,zoom);
         if(page==9){scroll(canvas);return;}
-        float[] list=GameActivity.layout(host.display,host.picture,host.wall,used(),locks());
+        float[] list=GameActivity.layout(host.display,host.picture,host.wall,used(),locks(),
+                (float)getWidth()/getHeight(),host.menuNintendo);
         for(int i=1;i<list.length;i+=9){
             int kind=(int)list[i],a=(int)list[i+5],b=(int)list[i+6];
             float x=list[i+1],y=list[i+2],w=list[i+3],h=list[i+4];
             dst.set(x,y,x+w,y+h);
             paint.setColor(Color.WHITE);
             switch(kind){
-                case 1,6 -> {
+                case 1 -> {
                     src.set(Math.round(a*scale),Math.round(b*scale),Math.round((a+list[i+7])*scale),Math.round((b+list[i+8])*scale));
-                    paint.setFilterBitmap(kind==1||(host.picture&1)!=0);
                     canvas.drawBitmap(atlas,src,dst,paint);
-                    paint.setFilterBitmap(true);
                 }
                 case 2 -> {paint.setColor(COLORS[a]);canvas.drawRoundRect(dst,b,b,paint);}
                 case 3 -> {
                     String text=a==0?new SimpleDateFormat("yyyy/MM/dd",Locale.ROOT).format(new Date(cards[b].date)):
                         labels[a].replace("%d",String.valueOf(b));
-                    label(canvas,text,x,y,w,a==7?COLORS[2]:Color.WHITE);
+                    label(canvas,text,x,y,w,COLORS[(int)list[i+7]]);
                 }
-                case 4 -> canvas.drawBitmap(cards[a].preview,null,dst,paint);
+                case 4,6 -> {
+                    src.set(0,8,256,232);
+                    paint.setFilterBitmap(kind==4||(host.picture&1)!=0);
+                    canvas.drawBitmap(kind==4?cards[a].preview:screen,src,dst,paint);
+                    paint.setFilterBitmap(true);
+                }
                 case 5 -> { if(a<walls.length)canvas.drawBitmap(walls[a],null,dst,paint); }
             }
         }
         if(page==8)for(int p=0;p<2;p++)if((connected&(1<<p))!=0){
-            paint.setColor(COLORS[2]);canvas.drawCircle(552+176*p,455,5,paint);
+            paint.setColor(COLORS[2]);canvas.drawCircle(455+370*p,455,5,paint);
         }
     }
 }

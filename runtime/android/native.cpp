@@ -1,9 +1,9 @@
+#include "game.h"
+#include "menu.h"
 #include <aaudio/AAudio.h>
 #include <android/native_window_jni.h>
 #include <atomic>
 #include <cstring>
-#include "game.h"
-#include "menu.h"
 
 namespace {
 ANativeWindow *window;
@@ -93,6 +93,24 @@ void push() {
     audio[write++ & (capacity - 1)] = samples[i];
   sent.store(write, std::memory_order_release);
 }
+void draw_frame(uint32_t *dst, int stride, int picture) {
+  const auto *src = game_framebuffer(picture & 2);
+  for (int y = 0; y < 240; y++) {
+    auto row = dst + stride * y;
+    if (!(picture & 1))
+      memcpy(row, src + y * 256, 1024);
+    else
+      for (int x = 0; x < 256; x++) {
+        // A small separable horizontal low-pass filter before hardware scaling.
+        int p = y * 256 + x;
+        auto a = src[p - (x > 0)], v = src[p], c = src[p + (x < 255)];
+        auto avg = [&](uint32_t mask) {
+          return (((a & mask) + 2 * (v & mask) + (c & mask)) >> 2) & mask;
+        };
+        row[x] = 0xff000000 | avg(0xff00ff) | avg(0xff00);
+      }
+  }
+}
 void present(int picture) {
   if (!window)
     return;
@@ -100,22 +118,7 @@ void present(int picture) {
   if (ANativeWindow_lock(window, &b, nullptr))
     return;
   if (b.width == 256 && b.height == 240 && b.format == WINDOW_FORMAT_RGBA_8888) {
-    const auto *src = game_framebuffer(picture & 2);
-    for (int y = 0; y < 240; y++) {
-      auto row = static_cast<uint32_t *>(b.bits) + b.stride * y;
-      if (!(picture & 1))
-        memcpy(row, src + y * 256, 1024);
-      else
-        for (int x = 0; x < 256; x++) {
-          // A small separable horizontal low-pass filter before hardware scaling.
-          int p = y * 256 + x;
-          auto a = src[p - (x > 0)], v = src[p], c = src[p + (x < 255)];
-          auto avg = [&](uint32_t mask) {
-            return (((a & mask) + 2 * (v & mask) + (c & mask)) >> 2) & mask;
-          };
-          row[x] = 0xff000000 | avg(0xff00ff) | avg(0xff00);
-        }
-    }
+    draw_frame(static_cast<uint32_t *>(b.bits), b.stride, picture);
   }
   ANativeWindow_unlockAndPost(window);
 }
@@ -162,20 +165,32 @@ JNI_METHOD(int, rewind)(JNIEnv *, jclass) {
   return game_active();
 }
 JNI_METHOD(jfloatArray, layout)
-(JNIEnv *env, jclass, jint mode, jint picture, jint wall, jint used, jint locked) {
-  auto list = menu_layout(mode, picture, wall, used, locked);
+(JNIEnv *env, jclass, jint mode, jint picture, jint wall, jint used, jint locked, jfloat aspect,
+ jboolean nintendo) {
+  auto list = menu_layout(mode, picture, wall, used, locked, aspect, nintendo ? Nintendo : Gamepad);
   int length = 1 + 9 * int(list[0]);
   auto result = env->NewFloatArray(length);
   if (result)
     env->SetFloatArrayRegion(result, 0, length, list);
   return result;
 }
-JNI_METHOD(jbyteArray, snapshot)(JNIEnv *env, jclass, jboolean image) {
-  auto data = image ? reinterpret_cast<const uint8_t *>(game_framebuffer(0)) : game_save();
-  int size = image ? 256 * 240 * 4 : game_save_size();
+JNI_METHOD(jbyteArray, snapshot)(JNIEnv *env, jclass) {
+  auto data = game_save();
+  int size = game_save_size();
   auto result = env->NewByteArray(size);
   if (result)
     env->SetByteArrayRegion(result, 0, size, reinterpret_cast<const jbyte *>(data));
+  return result;
+}
+JNI_METHOD(jbyteArray, frame)(JNIEnv *env, jclass, jint picture) {
+  auto result = env->NewByteArray(256 * 240 * 4);
+  if (!result)
+    return nullptr;
+  auto bytes = env->GetByteArrayElements(result, nullptr);
+  if (!bytes)
+    return nullptr;
+  draw_frame(reinterpret_cast<uint32_t *>(bytes), 256, picture);
+  env->ReleaseByteArrayElements(result, bytes, 0);
   return result;
 }
 JNI_METHOD(jboolean, restore)(JNIEnv *env, jclass, jbyteArray data) {

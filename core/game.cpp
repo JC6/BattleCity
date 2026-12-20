@@ -357,6 +357,12 @@ static void hud_number(u8 row, u8 n) {
   enqueue(addr, n < 10 ? (row == 25 ? 14 : 22) : 200 + n / 10);
   enqueue(addr + 1, 200 + n % 10);
 }
+static void editor_cursor() {
+  // Two foreground columns, independent of the previous battle's foliage.
+  hide_sprites();
+  sprite(cursor_x * 16, cursor_y * 16, poses[0], 0);
+  sprite(cursor_x * 16 + 8, cursor_y * 16, poses[0] ^ 128, 0);
+}
 static void field_screen(void) {
   u8 x, y;
   begin_screen();
@@ -369,7 +375,11 @@ static void field_screen(void) {
     for (x = 0; x < 8; x++)
       put(attribute(x, y));
   if (mode == EDIT) {
-    text(29, 4, "ED");
+    // Construction skips the stage curtain that normally restores these colours.
+    memcpy(screen.colors, palettes, sizeof(palettes));
+    for (y = 0; y < 30; ++y)
+      memset(screen.table + y * 32 + 28, 14, 4);
+    editor_cursor();
   } else {
     for (y = 0; y < 10; y++) {
       ppu(0x207du + (u16)y * 32);
@@ -1335,8 +1345,7 @@ static void edit(void) {
     enqueue(0x23c0u + ((cursor_y + 1) >> 1) * 8 + ((cursor_x + 1) >> 1),
             attribute((cursor_x + 1) >> 1, (cursor_y + 1) >> 1));
   }
-  hide_sprites();
-  sprite(cursor_x * 16, cursor_y * 16, 72, frame & 1);
+  editor_cursor();
 }
 static void update() {
   for (int i = 0; i < 2; i++) {
