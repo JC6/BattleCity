@@ -25,7 +25,7 @@ LETTERS = {
 
 # OAM IDs for each grade in up/right/down/left order. Bit 3 selects the
 # second tread and bit 7 selects the right column; the remaining slots hold
-# effects and the single-tile title, tally and construction sprites.
+# effects and the single-tile tally sprites.
 POSE_TILES = (1,3,5,7, 17,19,21,23, 33,35,37,39, 49,51,65,66,
               67,81,82,83, 84,97,98,99, 100,113,114,115, 116,117,118,119)
 
@@ -201,9 +201,9 @@ def art(logo_map):
                     start = (tile_id & 1)*256 + (tile_id & 254)
                     tile(start, [row[x:x+8] for row in rows[:8]])
                     tile(start+1, [row[x:x+8] for row in rows[8:]])
-                # The menu cursor and tally draw four isolated 8x8 pieces.
-                if (kind == 0 and facing == 1 or kind >= 4 and facing == 0) and tread == 0:
-                    first = 68 if kind == 0 else 61 + 16*(kind-4)
+                # The tally draws four isolated 8x8 pieces.
+                if kind >= 4 and facing == 0 and tread == 0:
+                    first = 61 + 16*(kind-4)
                     for q in range(4):
                         x, y = 8*(q%2), 8*(q//2)
                         raw = first + q

@@ -20,6 +20,7 @@ async function battle(page) {
                       'KeyN','KeyM',null,null,'ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
         const key = (code,down) => window.dispatchEvent(new KeyboardEvent(down?'keydown':'keyup',{code}));
         const tap = code => {key(code,true); key(code,false);};
+        const tick = n => {for(let i=0;i<n;i++)game.step();};
         // Read back a separate test surface to keep the live canvas on its
         // normal drawing path during performance measurements.
         const probe = document.createElement('canvas');
@@ -40,6 +41,34 @@ async function battle(page) {
         const push = game.sound.push;
         game.sound.push = () => {};
         try {
+            // Fill the entire cell east of the eagle with steel. The default
+            // wall fills only its left half. Check the actual canvas after Start.
+            game.reset();
+            const enter = (code,n=5) => {tap(code);tick(n);};
+            const east = () => {
+                game.paint();
+                ctx.drawImage(game.canvas,0,0);
+                return ctx.getImageData(128,200,16,16).data;
+            };
+            tick(300);
+            enter('KeyS');
+            enter('ShiftRight');
+            enter('ShiftRight');
+            enter('Enter',35);
+            const original = east();
+            for(let i=0;i<7;i++) enter('KeyD');
+            for(let i=0;i<12;i++) enter('KeyS');
+            for(let i=0;i<10;i++) enter('KeyJ');
+            enter('KeyW');
+            const painted = east();
+            if (original.every((v,i)=>v===painted[i])) throw Error('Construction did not paint');
+            enter('Enter',15);
+            enter('ShiftRight');
+            enter('Enter',45);
+            enter('Enter',95);
+            const started = east();
+            if (game.machine.api.game_active()!==1 || !painted.every((v,i)=>v===started[i]))
+                throw Error('Construction terrain changed on start');
             for (const {name,input,expected} of tapes) {
                 game.reset();
                 let held = 0;
@@ -59,7 +88,6 @@ async function battle(page) {
             tap('KeyR');
             if (game.machine.frame!==1680 || hash()!==tapes[1].expected[1679])
                 throw Error('Rewind missed checkpoint');
-            const tick = n => {for(let i=0;i<n;i++)game.step();};
             tap('Enter'); tick(8);
             const paused = hash(80); // Ignore the blinking PAUSE label.
             tick(40);

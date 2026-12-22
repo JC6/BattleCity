@@ -226,10 +226,10 @@ static void sprite(u8 x, u8 y, u8 tile, u8 palette) {
 u8 terrain(u8 x, u8 y);
 
 static void title_cursor(void) {
-  u8 q;
+  u8 tile = poses[1] | (((frame - clock_origin) & 4) ? 0 : 8);
   hide_sprites();
-  for (q = 0; q < 4; q++)
-    sprite(48 + (q & 1) * 8, 116 + selection * 16 + (q >> 1) * 8, 68 + q, 0);
+  sprite(48, 116 + selection * 16, tile, 0);
+  sprite(56, 116 + selection * 16, tile ^ 128, 0);
 }
 /* Four tile rows per word. Digits share a forty-tile-wide strip. */
 static void brick_word(u8 x, u8 y, const u8 *tiles, u8 width, u8 stride) {
@@ -324,9 +324,12 @@ u8 attribute(u8 x, u8 y) {
   }
   return v;
 }
+static void place_base() {
+  board[12 * 13 + 6] = BASE * 16 + 15;
+}
 static void fortress(u8 material) {
   u8 wall = material << 4;
-  board[12 * 13 + 6] = BASE * 16 + 15;
+  place_base();
   board[11 * 13 + 6] = wall + 12;
   board[11 * 13 + 5] = wall + 8;
   board[11 * 13 + 7] = wall + 4;
@@ -334,13 +337,18 @@ static void fortress(u8 material) {
   board[12 * 13 + 7] = wall + 5;
 }
 static void finish_map(void) {
-  if (!custom && (stage % 35 == 9 || stage % 35 == 20)) {
+  if (custom) {
+    // Construction restores the eagle alone. Its five neighbours belong to the player.
+    place_base();
+    return;
+  }
+  if (stage % 35 == 9 || stage % 35 == 20) {
     u8 x, y;
     for (x = 10; x <= 15; x += 5)
       for (y = stage % 35 == 9 ? 23 : 22; y <= (stage % 35 == 9 ? 25 : 23); y++)
         board[block(x * 8, y * 8)] &= ~quadrant(x * 8, y * 8);
   }
-  if (!custom && stage % 35 == 20) {
+  if (stage % 35 == 20) {
     u8 x;
     for (x = 11; x <= 14; x++)
       board[block(x * 8, 176)] &= ~quadrant(x * 8, 176);
@@ -360,6 +368,8 @@ static void hud_number(u8 row, u8 n) {
 static void editor_cursor() {
   // Two foreground columns, independent of the previous battle's foliage.
   hide_sprites();
+  if (!((frame - clock_origin) & 16))
+    return;
   sprite(cursor_x * 16, cursor_y * 16, poses[0], 0);
   sprite(cursor_x * 16 + 8, cursor_y * 16, poses[0] ^ 128, 0);
 }
@@ -920,26 +930,20 @@ u8 strike_tank(u8 index) {
   return t->alive != ACTIVE;
 }
 static void set_walls(u8 material) {
-  /* The base surround occupies eight tiles and two attribute bytes. Restore
-     its 4px brick parts without disturbing the outside half of either corner. */
-  static const u16 wall_tiles[] = {
-      0x2042 + 23 * 32 + 11, 0x2042 + 23 * 32 + 12, 0x2042 + 23 * 32 + 13, 0x2042 + 23 * 32 + 14,
-      0x2042 + 24 * 32 + 11, 0x2042 + 24 * 32 + 14, 0x2042 + 25 * 32 + 11, 0x2042 + 25 * 32 + 14};
-  u8 i;
+  // The shovel replaces the entire 3x2 footprint, including any custom
+  // terrain outside the eight wall tiles. Keep the two cells to its right.
   fortress(material);
-  missing_bricks[23 * 13 + 5] &= 15;
-  missing_bricks[23 * 13 + 6] = 0;
-  missing_bricks[23 * 13 + 7] &= 240;
-  missing_bricks[24 * 13 + 5] &= 15;
-  missing_bricks[24 * 13 + 7] &= 240;
-  missing_bricks[25 * 13 + 5] &= 15;
-  missing_bricks[25 * 13 + 7] &= 240;
-  for (i = 0; i < 8; ++i)
-    enqueue(wall_tiles[i], material);
-  /* Only the eastern pair of quadrants can contain unrelated terrain. */
-  enqueue(0x23f3, material == STEEL ? 0x15 : 0);
-  enqueue(0x23f4, (material == STEEL ? 0x11 : 0) | (tile_palette[board[11 * 13 + 8] >> 4] << 2) |
-                      (tile_palette[board[12 * 13 + 8] >> 4] << 6));
+  for (u8 y = 22; y < 26; ++y) {
+    memset(missing_bricks + y * 13 + 5, 0, 3);
+    for (u8 x = 10; x < 16; ++x) {
+      u16 addr = 0x2042 + y * 32 + x;
+      u8 tile = terrain(x * 8, y * 8);
+      if (tile == material || (!tile && screen.table[addr & 1023]))
+        enqueue(addr, tile);
+    }
+  }
+  enqueue(0x23f3, attribute(3, 6));
+  enqueue(0x23f4, attribute(4, 6));
 }
 void drive_player(u8 i) {
   Tank *t = &tanks[i];
@@ -986,7 +990,7 @@ static void collect_bonus(u8 i) {
       }
     hud_dirty = 1;
   }
-  if (bonus == 6) {
+  if (bonus == 6 && !ending && !ruined) {
     fortify = 1280 - (combat_frame & 63);
     set_walls(STEEL);
   }
@@ -1136,15 +1140,14 @@ void advance_effect(u8 i) {
   }
 }
 
+// The controller resolves simultaneous directions right, left, down, then up.
+// Direction numbers here run counterclockwise from up.
+static u8 pad_direction(u8 pad) {
+  return (pad & 1) ? 3 : (pad & 2) ? 1 : (pad & 4) ? 2 : 0;
+}
+
 static void play(void) {
   u8 i;
-  if (!demo && !ending && (press[0] & START)) {
-    mode = PAUSE;
-    PLAY_CUE(MUSIC_PAUSE);
-    audio_paused = 1;
-    paused_sprites = used_sprites;
-    return;
-  }
   if ((u8)(frame - clock_origin) % 64 < (combat_frame & 63))
     ++clock_high;
   combat_frame = frame - clock_origin;
@@ -1188,7 +1191,7 @@ static void play(void) {
   ++battle_ticks;
   if (freeze)
     --freeze;
-  if (fortify && --fortify <= 192 && !(combat_frame & 15))
+  if (fortify && !ruined && --fortify <= 192 && (!fortify || !(combat_frame & 15)))
     set_walls((fortify && (combat_frame & 16)) ? STEEL : BRICK);
   respawn_slot = 0;
   snapshot_occupancy();
@@ -1207,7 +1210,7 @@ static void play(void) {
             t->slide = 0x9c;
             PLAY_CUE(ICE_SOUND);
           }
-          pointer_row = (p & 8) ? 0 : (p & 1) ? 3 : (p & 4) ? 2 : 1;
+          pointer_row = pad_direction(p);
           player_flags[i] = 0xa0 | pointer_row;
           if ((pointer_row ^ tanks[i].dir) & 1) {
             t->x = (t->x + 4) & 248;
@@ -1302,48 +1305,49 @@ static void play(void) {
     result();
 }
 static void edit(void) {
-  u8 p = press[0], i, q, k;
-  u16 addr;
+  u8 p = press[0], held_dir = pads[0] & 15, step = p & 15;
+  if (held_dir) {
+    editor_painted = 0;
+    if (++repeat_delay == 20) {
+      repeat_delay = 15;
+      step = held_dir;
+    }
+  } else {
+    repeat_delay = 0;
+    if (p & FIRE) {
+      if (editor_painted)
+        brush = (brush + ((p & 128) ? 1 : 13)) % 14;
+      editor_painted = 1;
+    }
+  }
+  if (step) {
+    u8 d = pad_direction(step);
+    if (d == 0 && cursor_y)
+      --cursor_y;
+    if (d == 1 && cursor_x)
+      --cursor_x;
+    if (d == 2 && cursor_y < 12)
+      ++cursor_y;
+    if (d == 3 && cursor_x < 12)
+      ++cursor_x;
+  }
+  if ((p | pads[0]) & FIRE) {
+    u8 i = cursor_y * 13 + cursor_x, k = decode(brush);
+    design[i] = board[i] = k;
+    if (!(p & START)) {
+      u16 addr = 0x2042u + (u16)cursor_y * 64 + cursor_x * 2;
+      for (u8 q = 0; q < 4; q++)
+        enqueue(addr + (q & 1) + (q >> 1) * 32, (k & (1 << q)) ? k >> 4 : 0);
+      u8 x = (cursor_x + 1) >> 1, y = (cursor_y + 1) >> 1;
+      enqueue(0x23c0u + y * 8 + x, attribute(x, y));
+    }
+  }
   if (p & START) {
     custom = 1;
-    selection = 0;
     title();
     title_scroll = 0;
     title_cursor();
     return;
-  }
-  if (!(pads[0] & 15))
-    repeat_delay = 0;
-  if (pads[0] & 15) {
-    editor_painted = 0;
-    if (!repeat_delay) {
-      p |= pads[0] & 15;
-      repeat_delay = 8;
-    } else
-      --repeat_delay;
-  }
-  if (p & 8 && cursor_y)
-    --cursor_y;
-  if (p & 4 && cursor_y < 12)
-    ++cursor_y;
-  if (p & 2 && cursor_x)
-    --cursor_x;
-  if (p & 1 && cursor_x < 12)
-    ++cursor_x;
-  if (p & FIRE) {
-    if (editor_painted)
-      brush = (brush + ((p & 128) ? 1 : 13)) % 14;
-    editor_painted = 1;
-  }
-  i = cursor_y * 13 + cursor_x;
-  if ((p & FIRE) || ((p & 15) && (pads[0] & FIRE))) {
-    k = decode(brush);
-    design[i] = board[i] = k;
-    addr = 0x2042u + (u16)cursor_y * 64 + cursor_x * 2;
-    for (q = 0; q < 4; q++)
-      enqueue(addr + (q & 1) + (q >> 1) * 32, (k & (1 << q)) ? k >> 4 : 0);
-    enqueue(0x23c0u + ((cursor_y + 1) >> 1) * 8 + ((cursor_x + 1) >> 1),
-            attribute((cursor_x + 1) >> 1, (cursor_y + 1) >> 1));
   }
   editor_cursor();
 }
@@ -1358,7 +1362,7 @@ static void update() {
   switch (mode) {
   case TITLE:
     if (title_scroll) {
-      if (++title_scroll == 240 || (press[0] & (START | SELECT | 4 | 8))) {
+      if (++title_scroll == 240 || (press[0] & (START | SELECT))) {
         title_scroll = 0;
         title_cursor();
         battle_ticks = 640 - ((frame - clock_origin) & 63);
@@ -1374,11 +1378,11 @@ static void update() {
       start_stage();
       break;
     }
-    if (press[0] & (SELECT | 4 | 8)) {
+    if (press[0] & SELECT) {
       battle_ticks = 640 - ((frame - clock_origin) & 63);
-      selection = (selection + ((press[0] & 8) ? 2 : 1)) % 3;
-      title_cursor();
+      selection = (selection + 1) % 3;
     }
+    title_cursor();
     if (press[0] & START) {
       stage = 0;
       if (selection == 2) {
@@ -1419,6 +1423,13 @@ static void update() {
     break;
   case FIELD:
     play();
+    // Start takes effect after this update. A terminal hit takes precedence.
+    if (demo || ending || phase != Running || mode != FIELD || !(press[0] & START))
+      break;
+    mode = PAUSE;
+    PLAY_CUE(MUSIC_PAUSE);
+    audio_paused = 1;
+    paused_sprites = used_sprites;
     break;
   case EDIT:
     edit();
@@ -1428,8 +1439,6 @@ static void update() {
       used_sprites -= 4;
       OAM[used_sprites] = 255;
     }
-    if ((frame - clock_origin) & 16)
-      notice(196, 5, 80, 104);
     if (press[0] & START) {
       mode = FIELD;
       audio_paused = 0;
@@ -1451,6 +1460,8 @@ static void update() {
     break;
   }
   }
+  if (mode == PAUSE && ((frame - clock_origin) & 16))
+    notice(196, 5, 80, 104);
 }
 
 #include "actors.inc"

@@ -84,7 +84,14 @@ def frames(name):
     reference = gzip.decompress((fixtures/f'frames/{name}.fnv.gz').read_bytes()).splitlines()
     result = subprocess.check_output([build/'replay','video'],input=tape).splitlines()
     assert len(result) >= len(reference)
-    differences = [i for i,v in enumerate(reference) if result[i]!=v]
+    # The old captures have stationary treads. On the alternate four frames
+    # require the exact full-frame hash for that same 1P or 2P cursor position.
+    rolling = {b'884856112': b'3008066934', b'3352387064': b'933671350'}
+    differences = []
+    for i, original in enumerate(reference):
+        expected = rolling.get(original, original) if i % 8 < 4 else original
+        if result[i] != expected:
+            differences.append(i)
     print(name, len(reference), 'video frames, differing indices:', differences[:32], 'total', len(differences))
     return len(differences)
 
