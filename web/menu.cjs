@@ -2,8 +2,9 @@ const {chromium}=require('@playwright/test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
-const dir=path.join(process.argv[3],'web-clock-and-endings/screens');
+const dir=process.argv[3];
 fs.mkdirSync(dir,{recursive:true});
+const checks=[];
 
 (async()=>{
     const browser=await chromium.launch();
@@ -33,9 +34,26 @@ fs.mkdirSync(dir,{recursive:true});
                         }
                     });
                 }
-                for (const suffix of ['','-repeat']) {
-                    await page.screenshot({path:path.join(dir,name+'-'+height+suffix+'.png')});
-                }
+                const [expectedPage,focus,x,y,w,h]={
+                    'system-menu':[1,0,470,98,340,82],
+                    'slot-focus':[2,0,133,245,259,47],
+                    'confirm-focus':[4,0,530,390,190,40],
+                    'load-focus':[1,1,470,166,340,80],
+                    'settings-focus':[1,2,310,480,336,90],
+                    'screen-settings':[6,2,654,340,200,132]
+                }[name];
+                const actual=await page.evaluate(([x,y,w,h])=>{
+                    const s=game.canvas.height/720;
+                    const data=game.ctx.getImageData(x*s,y*s,w*s,h*s).data;
+                    let light=0, blue=0;
+                    for(let i=0;i<data.length;i+=4){
+                        if(data[i+2]>140 && data[i+1]>100) light++;
+                        if(data[i+2]>145 && data[i+2]-data[i]>55) blue++;
+                    }
+                    return [game.menu.page,game.menu.index,light>20,blue>20];
+                },[x,y,w,h]);
+                assert.deepEqual(actual,[expectedPage,focus,true,true],name+' '+height);
+                checks.push(name+'-'+height);
             }
         }
         await scene('system-menu','Escape');
@@ -63,5 +81,6 @@ fs.mkdirSync(dir,{recursive:true});
                     if (game.ctx.getImageData(x,y,1,1).data[1]!==255)
                         throw Error('Wrong save crop '+x+','+y);
         });
+        fs.writeFileSync(path.join(dir,'checks.json'),JSON.stringify(checks));
     } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exit(1);});

@@ -181,7 +181,7 @@ u8 wall_cell(u8 x, u8 y, bool horizontal, bool power) {
     set_brick_parts(x, y, parts);
   else
     board[block(x, y)] &= ~quadrant(x, y);
-  enqueue(0x2042 + 32 * (y >> 3) + (x >> 3), parts ? 224 + parts : 0);
+  enqueue(0x2042 + 32 * (y >> 3) + (x >> 3), parts);
   return BRICK;
 }
 u8 shell_impact(u8 i) {

@@ -3,6 +3,7 @@ struct Sequencer {
   u16 pos[28];
   u8 left[28], trigger[28], paused;
 } music;
+bool playing(int cue) { return audio_commands[cue] == 1 || music.pos[cue] != 0; }
 struct Voice {
   u8 control, sweep, level, divider, length, linear, phase, sweep_clock, reload;
   u16 period, noise;

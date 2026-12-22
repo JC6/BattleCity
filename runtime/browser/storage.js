@@ -11,7 +11,7 @@ class Slots {
     constructor() {
         this.cards = Array(4).fill(null);
         this.ready = new Promise((resolve, reject) => {
-            const open = indexedDB.open('battlecity-native', 1);
+            const open = indexedDB.open('battlecity-native-v2', 1);
             open.onupgradeneeded = () => open.result.createObjectStore('slots');
             open.onerror = () => reject(open.error);
             open.onsuccess = () => resolve(open.result);

@@ -99,7 +99,7 @@ final class MenuView extends View {
         for(int i=0;i<4;i++)if(cards[i]!=null&&cards[i].locked)bits|=1<<i;
         return bits;
     }
-    private AtomicFile slot(int i){return new AtomicFile(new File(host.getFilesDir(),"slot-"+i+".bc"));}
+    private AtomicFile slot(int i){return new AtomicFile(new File(host.getFilesDir(),"slot-"+i+".bc2"));}
     private static Bitmap preview(byte[] data){
         Bitmap image=Bitmap.createBitmap(256,240,Bitmap.Config.ARGB_8888);
         image.copyPixelsFromBuffer(ByteBuffer.wrap(data));

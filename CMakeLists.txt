@@ -8,7 +8,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(data "${CMAKE_CURRENT_BINARY_DIR}/data.inc")
 add_custom_command(OUTPUT "${data}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/core/assets.py" "${data}"
-    DEPENDS core/assets.py core/audio-cues.json core/stages.json core/pixels.json VERBATIM)
+    DEPENDS core/assets.py core/audio-cues.json core/stages.json core/patterns.chr VERBATIM)
 add_custom_target(assets DEPENDS "${data}")
 include_directories(core "${CMAKE_CURRENT_BINARY_DIR}")
 add_compile_options(-Wall -Wextra -fno-exceptions -fno-rtti -ffp-contract=off)

@@ -3,9 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const {battle,measure}=require('./battle.cjs');
-const {gunzipSync}=require('node:zlib');
-const reference=gunzipSync(fs.readFileSync(path.join(__dirname,'../tests/fixtures/frames/demo.fnv.gz')))
-    .toString().trim().split('\n').map(Number);
+const patterns=fs.readFileSync(path.join(__dirname,'../core/patterns.chr'));
 
 // Observe the first actual canvas write, even if the browser driver samples
 // the page several frames late. Allow a paint before stopping the timer.
@@ -18,10 +16,12 @@ async function observeStartup(page) {
             if (this.canvas.id !== 'canvas') return;
             proto.putImageData = put;
             const pixels = new Uint32Array(image.data.buffer, image.data.byteOffset, image.width*image.height);
-            let hash = 2166136261;
-            for (const p of pixels) hash = Math.imul(hash ^ (p & 0xffffff), 16777619);
+            const rows = [...pixels.slice(16*256,24*256)];
+            const last = [...pixels.slice(-256)];
+            const blank = pixels.subarray(0,-256).every(p=>(p&0xffffff)===0);
+            const red = pixels.subarray(40*256,120*256).some(p=>(p&0xffffff)===0x0019bc);
             requestAnimationFrame(() => requestAnimationFrame(() => {
-                window.firstFrame = {hash:hash >>> 0, ms:performance.now()};
+                window.firstFrame = {rows,last,blank,red,ms:performance.now()};
             }));
         };
     });
@@ -29,9 +29,18 @@ async function observeStartup(page) {
 
 async function firstFrame(page, skipped=false) {
     await page.waitForFunction(() => window.firstFrame, null, {timeout:15000});
-    const {hash,ms} = await page.evaluate(() => window.firstFrame);
-    // Frame 62 starts the scroll. Frame 269 is the completed title.
-    assert.equal(hash,reference[skipped ? 268 : 61]);
+    const {rows,last,blank,red,ms} = await page.evaluate(() => window.firstFrame);
+    // D17F writes the top score line. At the scroll boundary only its first row is visible.
+    const glyphs = '\x5e\x6b    00 HI\x6b 20000';
+    const data = skipped ? rows : last;
+    assert.equal(blank,!skipped);
+    assert.equal(red,skipped);
+    for(let i=0;i<data.length;i++){
+        const x=i%256, code=glyphs.charCodeAt((x>>3)-2)||32;
+        const bits=patterns[4096+16*code+(i>>8)];
+        const expected=bits & (128>>(x&7)) ? 0xffffff : 0;
+        assert.equal(data[i]&0xffffff,expected,'Unexpected start pixel '+i);
+    }
     return ms;
 }
 

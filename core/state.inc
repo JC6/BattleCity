@@ -106,7 +106,7 @@ void save(Snapshot &s) {
   auto data = s.data;
   data[0] = 'B';
   data[1] = 'C';
-  data[2] = 1;
+  data[2] = 2;
   data[3] = 0;
   Codec codec{data, false, 4};
   u32 count = codec.transfer(), check = hash(data, count);
@@ -226,7 +226,7 @@ u8 *game_save() {
 }
 u32 game_save_size() { return bytes; }
 int game_load(const u8 *data, u32 size) {
-  if (!data || size != bytes || size < 8 || data[0] != 'B' || data[1] != 'C' || data[2] != 1 ||
+  if (!data || size != bytes || size < 8 || data[0] != 'B' || data[1] != 'C' || data[2] != 2 ||
       data[3])
     return 0;
   u32 check;

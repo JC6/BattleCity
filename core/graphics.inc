@@ -8,39 +8,29 @@ constexpr u32 rgb[] = {
     0xffffffff, 0xfffff2be, 0xfff8b8b8, 0xfff8b8d8, 0xffffb6ff, 0xffffc3ff, 0xffc7d1ff, 0xff9adaff,
     0xff88edf8, 0xff83ffdd, 0xffb8f8b8, 0xfff5f8ac, 0xffffffb0, 0xfff8d8f8, 0xff000000, 0xff000000};
 void draw_demo_bricks() {
-  constexpr u8 parts[] = {
-      0xa0, 0x37, 0x0d, 0xbe, 0x04, 0xf3, 0x03, 0xf3, 0x03, 0x0f, 0x00, 0x3f, 0x03, 0xa0, 0xcd,
-      0xa7, 0x05, 0x0f, 0xf0, 0x00, 0xf0, 0x00, 0x0f, 0x00, 0xcf, 0x04, 0xa0, 0x05, 0xaf, 0x37,
-      0x0f, 0xf0, 0x00, 0xf0, 0x00, 0x0f, 0x00, 0x0f, 0x00, 0x20, 0x33, 0x21, 0x01, 0x03, 0x30,
-      0x00, 0x30, 0x00, 0x33, 0x03, 0x33, 0x03, 0x00, 0x00, 0x00, 0xc0, 0x0c, 0xc8, 0x4c, 0xc8,
-      0x4c, 0x48, 0x48, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1e, 0x12, 0xa0, 0x05, 0xa0, 0x05, 0x5a,
-      0x5a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x00, 0xa0, 0x05, 0xa0, 0x05, 0xb0, 0x07, 0x00,
-      0x00, 0x00, 0x00, 0x00, 0xd2, 0x1e, 0xe8, 0x4d, 0xa0, 0x05, 0xa0, 0x05, 0x00, 0x00};
-  for (int row = 0; row < 8; row++) {
-    int y = (row < 4 ? 7 : 9) + row;
-    ppu(0x2042 + 32 * y);
-    for (int col = 0; col < 26; col++) {
-      u8 pair = parts[row * 13 + (col >> 1)], mask = (pair >> ((col & 1) * 4)) & 15;
-      missing_bricks[y * 13 + (col >> 1)] = ~pair;
-      if (mask)
-        board[(y >> 1) * 13 + (col >> 1)] |= 16 | quadrant(col * 8, y * 8);
-      put(mask ? 224 + mask : 0);
+  brick_word(26, 70, "BATTLE");
+  brick_word(60, 120, "CITY");
+  for (u8 y = 7; y <= 16; ++y)
+    for (u8 x = 0; x < 26; ++x) {
+      u8 mask = screen.table[66 + y * 32 + x];
+      if (mask && mask <= 15) {
+        set_brick_parts(x * 8, y * 8, mask);
+        board[block(x * 8, y * 8)] |= 16 | quadrant(x * 8, y * 8);
+      }
     }
-  }
 }
 void notice(u8 first, u8 n, u8 x, u8 y) {
   for (int i = 0; i < n; i++)
-    sprite(x + 8 * i, y, first + i, 3);
+    sprite(x + 8 * i, y, first + 2 * i, 3);
 }
-void quad(u8 x, u8 y, u8 tile, u8 attr, u8 flip = 0) {
+void quad(u8 x, u8 y, u8 tile, u8 attr, bool foliage = false) {
   for (int i = 0; i < 2; i++) {
     u8 xx = x + 8 * i;
-    bool behind = has_trees && terrain(xx + 4, y + 4) == TREES;
-    sprite(xx, y, tile ^ ((i ^ !!flip) * 128), attr | flip | (behind ? 32 : 0));
+    bool behind = foliage && has_trees && terrain(xx + 3, y) == TREES;
+    sprite(xx, y, tile + i * 2, attr | (behind ? 32 : 0));
   }
-  used_sprites = used_sprites < 248 ? used_sprites + 8 : 252;
 }
-void draw_bonus() { quad(bonus_x, bonus_y, bonus_points ? 186 : 132 + 4 * bonus, 2); }
+void draw_bonus() { quad(bonus_x, bonus_y, bonus_points ? 0x3b : 0x81 + 4 * bonus_code, 2); }
 void remember(const Tank &t, u8 tile, u8 attr, int offset = 24) {
   draw_x = t.x + offset;
   draw_y = t.y + offset;
@@ -69,42 +59,42 @@ void render_tanks() {
     if (n >= DYING) {
       bool points = i >= 2 && t.kind != 4 && n < 39;
       bool large = n >= 42 && n < 48;
+      u8 tile = n >= 39 ? blast[(n - 39) / 3] - 2 : points ? 0xb9 + 4 * t.kind : 0xf1;
       if (large) {
         for (int q = 0; q < 4; q++)
-          quad(x - 8 + 16 * (q & 1), y - 8 + 16 * (q >> 1), (n < 45 ? 138 : 154) + q * 4, 3);
+          quad(x - 8 + 16 * (q & 1), y - 8 + 16 * (q >> 1), (n < 45 ? 0xe1 : 0xd1) + q * 4, 3);
       } else
-        quad(x, y, points ? 170 + 4 * t.kind : (i >= 2 && n < 39 ? 160 : 160 + (n & 4)), 3);
-      remember(t, n < 39 ? (points ? 0xbb + t.kind * 4 : 0xf3) : blast[(n - 39) / 3], 3,
-               large ? 32 : 24);
+        quad(x, y, tile, 3);
+      remember(t, tile + 2, 3, large ? 32 : 24);
     } else if (n > ACTIVE) {
-      int d = (29 - n) % 14 - 7;
-      quad(x, y, 168 + 4 * ((d < 0 ? -d : d) / 2), 3);
       n = (n >= 16 ? n - 14 : n) - 8;
-      remember(t, 0xa3 | (((n < 0 ? -n : n) * 2) & 12), 3);
+      u8 tile = 0xa1 | (((n < 0 ? -n : n) * 2) & 12);
+      quad(x, y, tile, 3);
+      remember(t, tile + 2, 3);
     } else {
       int kind = i < 2 ? t.stars : 4 + t.kind;
+      u8 tile = (kind << 5) | (((-t.dir) & 3) << 3) | (tread[i] >> 1);
       u8 color = i < 2       ? i
                  : t.carrier ? (combat_frame & 8 ? 3 : 2)
                  : t.hp < 2  ? 2
                              : armor[(combat_frame & 1) * 4 + t.hp - 1];
       if (i >= 2 || !t.stun || !(combat_frame & 8)) {
-        quad(x, y, poses[4 * kind + t.dir] | tread[i], color, t.dir & 2 ? 192 : 0);
+        quad(x, y, tile, color, true);
         if (i < 2 && (shield_sprites & slot_bits[i]))
-          quad(x, y, 184 + 2 * (combat_frame & 2), 2);
+          quad(x, y, 0x29 + 2 * (combat_frame & 2), 2, true);
       }
-      remember(t, (kind << 5) | (((-t.dir) & 3) << 3) | (tread[i] >> 1) | 2, color);
+      remember(t, tile + 2, color);
     }
   }
 }
 void draw_shots() {
-  constexpr u8 tile[] = {0, 2, 4, 2};
   for (int i = 0; i < 10; i++) {
     Shot &s = shots[i];
     u8 b = shot_blast[i];
     if (s.active)
-      sprite(s.x - 3, s.y - 3, tile[s.dir], s.dir == 3 ? 66 : 2);
+      sprite(s.x - 3, s.y - 6, 0xb1 + 2 * ((-s.dir) & 3), 2);
     else if (b)
-      sprite(s.x - 2, s.y - 2, b < 4 ? 55 : b < 7 ? 53 : 6, 3);
+      quad(s.x - 6, s.y - 6, b < 4 ? 0xf9 : b < 7 ? 0xf5 : 0xf1, 3);
   }
 }
 void remember_end_shots() {
@@ -187,7 +177,7 @@ void render(const Picture &v, bool scan) {
     }
     u8 opaque[256];
     for (int col = 0; col < 32; col++) {
-      auto tile = tiles[sy < 240 ? v.table[(sy >> 3) * 32 + col] : 0];
+      auto tile = tiles[256 + (sy < 240 ? v.table[(sy >> 3) * 32 + col] : 0)];
       int attr = sy < 240 ? v.table[960 + (sy >> 5) * 8 + (col >> 2)] : 0;
       int p = ((attr >> (((sy & 16) >> 2) + (col & 2))) & 3) * 4;
       int lo = tile[sy & 7], hi = tile[8 + (sy & 7)];
@@ -212,7 +202,7 @@ void render(const Picture &v, bool scan) {
         continue;
       if (s[2] & 128)
         row = 15 - row;
-      auto tile = tiles[256 + (s[1] & 1) * 256 + (s[1] & 254) + (row >> 3)];
+      auto tile = tiles[(s[1] & 1) * 256 + (s[1] & 254) + (row >> 3)];
       int lo = tile[row & 7], hi = tile[8 + (row & 7)];
       for (int j = 0; j < 8; j++) {
         int x = s[3] + (s[2] & 64 ? j : 7 - j), index = (lo & 1) | ((hi & 1) << 1);

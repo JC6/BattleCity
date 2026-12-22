@@ -1,2 +1,3 @@
 # Keep packaged license text intact.
 runtime/Menu-Font-LICENSE.txt -text whitespace=-blank-at-eol
+core/patterns.chr binary

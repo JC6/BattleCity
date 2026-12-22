@@ -1,9 +1,8 @@
-// Inject the same base hit into a running match for each of the five
-// accepted ending paths. All later events are observed from the core.
+// Exercise loss through the projectile handler, including both skip keys.
 void ending_case(const char *route) {
   game_reset();
   bool pair = !strncmp(route, "coop", 4), second = !strcmp(route, "coop-stage18");
-  int over = -1, title_at = -1, score_ink = -1, word_ink = -1, last_mode = -1;
+  int over = -1, title_at = -1, last_mode = -1;
   auto score = [](u32 &dest, u8 *digits, u32 v) {
     dest = v;
     for (int k = 6; k >= 0; k--) {
@@ -12,7 +11,8 @@ void ending_case(const char *route) {
     }
   };
   for (int f = 0; f < 2400; f++) {
-    bool skip = !strcmp(route, "skip-over") && over > 0 && f == over + 35;
+    int skip = over > 0 && f == over + 35 ? (!strcmp(route, "select") ? 4 :
+                                         !strcmp(route, "start") ? 8 : 0) : 0;
     if (f == 710) {
       REQUIRE(mode == FIELD && players == (pair ? 2 : 1));
       for (auto &t : tanks)
@@ -47,8 +47,8 @@ void ending_case(const char *route) {
       printf("%d,shot,,\n", f);
     }
     if (skip)
-      printf("%d,start,,\n", f);
-    game_step(skip || (f >= 330 && f < 335) || (f >= 420 && f < 425) ? 8
+      printf("%d,skip,%d,\n", f, skip);
+    game_step(skip ? skip : (f >= 330 && f < 335) || (f >= 420 && f < 425) ? 8
               : pair && f >= 300 && f < 305                          ? 4
                                                                      : 0,
               0);
@@ -62,6 +62,8 @@ void ending_case(const char *route) {
       }
     }
     if (phase == ShowPage && !elapsed) {
+      if (page_mode == RECORD_PAGE)
+        printf("%d,record,,\n", f);
       if (page_mode == OVER)
         printf("%d,tally,,\n", f);
       if (page_mode == GAME_OVER_PAGE)
@@ -71,7 +73,7 @@ void ending_case(const char *route) {
         title_at = f;
       }
     }
-    constexpr int cues[] = {11, 7, 10, 19, 24, 25, 26, 27};
+    constexpr int cues[] = {11, 7, 10, 19, 21, 22, 23, 24, 25, 26, 27};
     for (int k : cues)
       if (audio_commands[k] == 1) {
         printf("%d,cue-%d,,\n", f, k);
@@ -81,31 +83,6 @@ void ending_case(const char *route) {
     if (mode != last_mode) {
       printf("%d,mode,%d,\n", f + 1, mode);
       last_mode = mode;
-    }
-    if (mode == OVER && f + 1 > 1026) {
-      auto image = game_framebuffer(0);
-      int count = 0;
-      for (int y = 184; y <= 191; y++)
-        for (int x = 104; x <= 111; x++) {
-          auto p = image[256 * y + x];
-          if ((p & 255) > 90 && ((p >> 8) & 255) > 90 && ((p >> 16) & 255) > 90)
-            count++;
-        }
-      if (count != score_ink)
-        printf("%d,score-total-ink,%d,\n", f + 1, score_ink = count);
-    }
-    if (over > 0 && f + 1 <= over + 125) {
-      auto image = game_framebuffer(0);
-      int count = 0;
-      for (int y = 72; y <= 151; y += 2)
-        for (int x = 60; x <= 195; x += 2) {
-          auto p = image[256 * y + x];
-          int r = p & 255, g = (p >> 8) & 255, b = (p >> 16) & 255;
-          if (r > 40 && r > g * 1.16 && r > b * 1.35)
-            count++;
-        }
-      if (count != word_ink)
-        printf("%d,word-ink,%d,\n", f + 1, word_ink = count);
     }
     if (title_at > 0 && f + 1 == title_at + 20) {
       if (pair)

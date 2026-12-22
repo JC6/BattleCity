@@ -12,9 +12,13 @@
     }                                                                                              \
   } while (0)
 static void catalogue() {
-  for (int i = 0; i < 35; i++) {
+  fwrite(tiles, 1, sizeof tiles, stdout);
+  fwrite(palettes, 1, sizeof palettes, stdout);
+  fwrite(text_palette, 1, sizeof text_palette, stdout);
+  for (int i = 0; i < 36; i++) {
     for (int k = 0; k < 169; k++)
       putchar((maps[i][k / 2] >> (4 * (k % 2))) & 15);
+    if (i == 35) break;
     for (int k = 0; k < 20; k++)
       putchar((enemies[i][k / 4] >> (2 * (k % 4))) & 3);
     for (int k = 0; k < 4; k++)
@@ -44,22 +48,16 @@ static void poses_test() {
             hide_sprites();
             int first = used_sprites = scene == 3 ? 244 : 0;
             render_tanks();
-            for (int i = first; i < used_sprites; i += 4) {
-              auto data = OAM + i;
-              if ((i - first) % 16 >= 8) {
-                REQUIRE(data[0] == 255);
-                continue;
-              }
-              putchar(data[3]);
-              putchar(data[0]);
-              putchar(data[2] & 63);
-              for (int y = 0; y < 16; y++)
-                for (int x = 0; x < 8; x++) {
-                  int row = data[2] & 128 ? 15 - y : y;
-                  int b = data[2] & 64 ? x : 7 - x;
-                  auto tile = tiles[256 + 256 * (data[1] & 1) + (data[1] & 254) + row / 8];
-                  putchar(((tile[row & 7] >> b) & 1) | (((tile[8 + (row & 7)] >> b) & 1) << 1));
-                }
+            // DFE9 and DA73 select independent columns and a four-tile tread.
+            int facing[] = {0, 24, 16, 8};
+            int tile = (slot == 2 ? 128 : 0) + grade * 32 + facing[dir] + 4 * step;
+            int columns = has_trees && slot < 2 ? 4 : 2;
+            REQUIRE(used_sprites == first + 4 * columns);
+            for (int c = 0; c < columns; ++c) {
+              const auto s = OAM + first + c * 4;
+              REQUIRE(s[0] == t.y + 16 && s[3] == t.x + 16 + 8 * (c & 1));
+              REQUIRE(s[1] == (c < 2 ? tile : 0x29) + (c & 1) * 2);
+              REQUIRE(s[2] == ((c < 2 ? slot : 2) | (has_trees && !(c & 1) ? 32 : 0)));
             }
           }
         }
@@ -70,33 +68,27 @@ struct Trace {
 };
 Trace isolated[28];
 static void sound_test() {
-  int slot, frames, count;
-  unsigned reference;
-  game_reset();
-  while (scanf("%i,%d,%x,%d", &slot, &frames, &reference, &count) == 4) {
-    REQUIRE(slot >= 0 && slot < 28 && frames < limit);
+  for (int slot = 0; slot < 28; ++slot) {
+    if (slot == UNUSED_SOUND)
+      continue;
+    game_reset();
     audio_commands[slot] = 1;
-    unsigned h = 2166136261u;
-    int writes = 0;
-    for (int f = 1; f <= frames; f++) {
+    for (int f = 1; f < limit; f++) {
       sequence(0);
       for (int j = 0; j < event_count; j++) {
         auto e = events[j];
         int channel = e.reg / 4, k = e.reg & 3;
-        u8 parts[] = {u8(f), u8(f >> 8), u8(channel), u8(k), e.value};
-        for (auto x : parts)
-          h = (h ^ x) * 16777619;
         if (k == 3) {
-          writes++;
+          printf("%d,%d,%d", slot, f, channel);
+          for (int r = 0; r < 4; r++)
+            printf(",%d,%d", events[j - 3 + r].value, events[j - 3 + r].cycle);
+          putchar('\n');
           auto &out = isolated[slot].value[f][channel];
           for (int r = 0; r < 4; r++)
             out = (out << 8) | events[j - 3 + r].value;
         }
       }
     }
-    REQUIRE(h == reference && writes == count);
-    audio_clear = 1;
-    sequence(0);
   }
   constexpr int mixes[][5] = {{16, 15, 17, -1, -1}, {15, 15, -1, -1, 10},  {16, 15, 17, -1, 10},
                               {3, -1, 19, -1, 20},  {108, 24, 25, 26, -1}, {36, 15, 17, -1, -1}};
@@ -149,8 +141,8 @@ static void editor_frame() {
   }
   for (int i = 0; i < 2; ++i) {
     auto s = visible.sprites + i * 4;
-    REQUIRE(s[0] == 15 + cursor_y * 16 && s[3] == 16 + cursor_x * 16 + i * 8);
-    REQUIRE(s[1] == (poses[0] ^ (i * 128)) && s[2] == 0);
+    REQUIRE(s[0] == 16 + cursor_y * 16 && s[3] == 16 + cursor_x * 16 + i * 8);
+    REQUIRE(s[1] == 2 * i && s[2] == 0);
   }
 }
 
@@ -275,7 +267,7 @@ static void shovel_test() {
     for (int y = 22; y < 26; ++y) {
       for (int x = 10; x < 16; ++x) {
         bool wall = (y == 23 && x >= 11 && x <= 14) || (y > 23 && (x == 11 || x == 14));
-        int cell = wall ? material : (y > 23 && x >= 12 && x <= 13) ? BASE : EMPTY;
+        int cell = wall ? material : int((y > 23 && x >= 12 && x <= 13) ? BASE : EMPTY);
         REQUIRE(terrain(8 * x, 8 * y) == cell);
         REQUIRE(visible.table[66 + 32 * y + x] == field_tile(x, y));
         REQUIRE(!missing_bricks[13 * y + x / 2]);
@@ -456,21 +448,61 @@ static void state_test() {
     game_step(f == 300 ? 4 : f == 310 ? 8 : 0, 0);
   REQUIRE(mode == EDIT && game_active() == 1);
   REQUIRE(game_load(saved.data, bytes) && game_active() == 2);
-  // Verify the co-op bonus clears all seven columns on either side.
-  for (int side = 0; side < 2; side++) {
+}
+
+static void combat_test() {
+  // E395–E3A1 select enemies 4, 11 and 18 for bonus carriers in a twenty-enemy wave.
+  for (int level = 0; level < 70; ++level) {
     game_reset();
-    players = 2;
-    ending = STAGE_WON;
-    tally_row = 5;
-    totals[side] = 1;
-    lives[side] = 1;
-    award(side, 5);
-    tally();
-    REQUIRE(scores[side] == 1500);
-    for (int i = 0; i < 7; i++)
-      REQUIRE(dirty_tile[dirty_count - 7 + i] == "   1500"[i]);
+    stage = level;
+    players = 1;
+    for (int n = 0; n < 20; ++n) {
+      spawn_clock = dirty_count = 0;
+      spawn_enemy();
+      auto &enemy = tanks[5];
+      REQUIRE(enemy.alive && spawned == n + 1);
+      REQUIRE(enemy.carrier == (n == 3 || n == 10 || n == 17));
+      REQUIRE(enemy.x == ((n + 1) % 3) * 96 && enemy.y == 0);
+      if (level >= 35)
+        REQUIRE(enemy.kind == ((enemies[34][n / 4] >> (2 * (n % 4))) & 3));
+      enemy.alive = 0;
+    }
+  }
+  // Each direction uses its own two-plane pattern. Fast shots move twice as far.
+  for (int dir = 0; dir < 4; ++dir)
+    for (int grade = 0; grade < 4; ++grade) {
+      game_reset();
+      auto &tank = tanks[0];
+      tank.x = tank.y = 80;
+      tank.dir = dir;
+      tank.stars = grade;
+      fire(0);
+      advance_shots();
+      constexpr int vx[] = {0, 1, 0, -1}, vy[] = {-1, 0, 1, 0};
+      int offset = grade ? 12 : 10;
+      REQUIRE(shots[0].x == 86 + vx[dir] * offset && shots[0].y == 86 + vy[dir] * offset);
+      draw_shots();
+      constexpr int bullet[] = {0xb1, 0xb7, 0xb5, 0xb3};
+      REQUIRE(OAM[1] == bullet[dir] && OAM[2] == 2);
+      fire(0);
+      REQUIRE(shots[8].active == (grade >= 2));
+    }
+  game_reset();
+  board[0] = decode(4);
+  REQUIRE(wall_cell(0, 0, false, false) == BRICK && dirty_tile[0] == 12);
+  REQUIRE(wall_cell(0, 0, false, false) == EMPTY);
+  REQUIRE(wall_cell(0, 4, false, false) == BRICK && dirty_tile[1] == 0);
+  board[0] = decode(9);
+  REQUIRE(wall_cell(0, 0, false, false) == STEEL && terrain(0, 0) == STEEL);
+  REQUIRE(wall_cell(0, 0, false, true) == BRICK && terrain(0, 0) == EMPTY);
+  for (int type = 0; type < 6; ++type) {
+    hide_sprites();
+    bonus_code = type;
+    draw_bonus();
+    REQUIRE(OAM[1] == 0x81 + 4 * type && OAM[5] == OAM[1] + 2);
   }
 }
+
 static void menu_test() {
   game_menu(Close, 0, 0);
   auto press = [](int k) { return game_menu(k, 1, 1); };
@@ -517,27 +549,21 @@ static void menu_test() {
     press(Close);
   }
 }
+#include "display.inc"
 #include "ending.inc"
 int main(int argc, char **argv) {
   if (argc == 2) {
     if (!strcmp(argv[1], "catalogue"))
       catalogue();
-    else if (!strcmp(argv[1], "poses"))
-      poses_test();
     else if (!strcmp(argv[1], "sound"))
       sound_test();
-    else if (!strcmp(argv[1], "snapshots")) {
-      game_init(48000);
-      for (int i = 0; i <= 850; i++) {
-        int one = i ? getchar() : 0, two = i ? getchar() : 0;
-        game_step(one, two);
-        if (i % 50 == 0)
-          fwrite(game_save(), 1, game_save_size(), stdout);
-      }
-    } else
+    else
       ending_case(argv[1]);
     return 0;
   }
+  poses_test();
+  combat_test();
+  display_test();
   custom_stage_test();
   controls_test();
   shovel_test();

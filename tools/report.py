@@ -1,5 +1,4 @@
 """Print a GitHub Actions summary, including partial results on failed builds."""
-import csv
 import json
 import os
 import sys
@@ -51,12 +50,16 @@ else:
 
 print('### 回归检查\n')
 if log.is_file():
-    lines = [line for line in log.read_text().splitlines() if line.startswith(
-        ('WebAssembly ', '30 simulated ', '35 maps,', '27 cues,', 'solo ', 'coop ', 'loop ', 'demo '))]
-    if lines:
-        print('```text\n' + '\n'.join(lines) + '\n```\n')
-    if not any(line.startswith('demo ') for line in lines):
-        errors.append('核心回归未完成')
+    required = ('source', 'core', 'audio', 'endings', 'solo', 'coop', 'demo', 'loop')
+    passed = {}
+    for line in log.read_text().splitlines():
+        if line.startswith('PASS '):
+            _, name, detail = line.split(' ', 2)
+            passed[name] = detail
+    for name in required:
+        print(f"- {name} · {passed.get(name, '未完成')}")
+        if name not in passed:
+            errors.append(f'{name} 未完成')
 else:
     errors.append('缺少核心回归记录')
 
@@ -65,13 +68,13 @@ if not suites or any(int(s.get(k)) for s in suites for k in ('skipped','failures
     errors.append('手柄单测未完成或有失败')
 else:
     print(f"- Android TV 手柄单测通过 {sum(int(s.get('tests')) for s in suites)} 项")
-for name, label in [('menu','菜单区域'),('controls','菜单控件')]:
-    path = results / 'menus' / (name + '.csv')
-    records = list(csv.DictReader(path.read_text().splitlines())) if path.exists() else []
-    passed = sum(r['passed'] == 'True' for r in records)
-    print(f'- Web {label}通过 {passed}/{len(records)}')
-    if not records or passed != len(records):
-        errors.append(label + '对照未通过')
+path = results / 'menus' / 'checks.json'
+checked = json.loads(path.read_text()) if path.exists() else []
+required = {f'{scene}-{h}' for scene in ('system-menu', 'slot-focus', 'confirm-focus',
+            'load-focus', 'settings-focus', 'screen-settings') for h in (720, 1080)}
+print(f'- Web 菜单通过 {len(required.intersection(checked))}/{len(required)} 个场景')
+if set(checked) != required:
+    errors.append('Web 菜单场景未完整通过')
 print('\n电视手柄测试在 JVM 运行，实机蓝牙、画面和音频需单独验证。\n')
 
 path = results / 'speed.json'

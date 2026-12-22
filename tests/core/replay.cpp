@@ -1,86 +1,54 @@
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include "game.cpp"
+#include <cstdio>
 
-static void lineup(int count, bool projectiles) {
-  bool any = false;
-  for (int i = 0; i < count; i++) {
-    if (projectiles ? !shots[i].active : tanks[i].alive != 1)
-      continue;
-    if (any)
-      putchar('.');
-    any = true;
-    if (projectiles)
-      printf("%d%02x%02x%d", i, shots[i].x, shots[i].y, shots[i].dir);
-    else
-      printf("%d%02x%02x%d", i, tanks[i].x, tanks[i].y, tanks[i].dir);
-  }
-  putchar(',');
-}
-static void sample(int tick, bool loop) {
-  printf("%u,%d,", ticks, tick);
-  lineup(8, false);
-  lineup(10, true);
-  for (int i = 0; i < players; i++) {
-    auto &t = tanks[i];
-    printf("%d/%d/%d/%u%c", lives[i], t.alive > 1 && t.alive <= 29 ? 0 : t.stars,
-           (t.shield + 63) >> 6, scores[i], i + 1 == players ? ',' : '.');
-  }
-  for (int i = 0; i < players * 4; i++)
-    printf("%d%c", kills[i / 4][i % 4], i + 1 == players * 4 ? ',' : '.');
-  u32 h = 2166136261u;
-  constexpr int codes[] = {0, 15, 16, 18, 34, 33, 48};
-  for (int y = 0; y < 26; y++)
-    for (int x = 0; x < 26; x++) {
-      u8 tile = terrain(x * 8, y * 8);
-      u8 value =
-          tile == 1 ? 15 ^ ((missing_bricks[y * 13 + x / 2] >> ((x & 1) * 4)) & 15) : codes[tile];
-      h = (h ^ value) * 16777619;
-    }
-  printf("%d,%d,%08x", 20 - defeated, !!ruined, h);
-  if (loop)
-    printf(",%d", stage + 1);
-  putchar('\n');
-}
+// The two builds exchange checksums only for differential testing. The rules
+// below do not depend on a previous build or its frame numbers.
 int main(int argc, char **argv) {
-  if (argc != 2)
-    return 1;
-  bool loop = !strcmp(argv[1], "loop"), video = !strcmp(argv[1], "video");
+  if (argc != 2) return 1;
+  const bool loop = !strcmp(argv[1], "loop"), demo_run = !strcmp(argv[1], "demo");
+  const int ports = !strcmp(argv[1], "coop") ? 2 : 1;
+  int completed = 0, fights = 0, previews = 0, losses = 0;
   game_init(48000);
-  unsigned one = 0, two = 0, tick = 0, last = 0, changes = 0, follow = 0;
-  while (ticks < 320000) {
-    if (!video && phase == Running && mode == FIELD && ticks > 470) {
-      if (stage != last) {
-        ++changes;
-        last = stage;
-      }
-      if (loop ? changes == 70 && follow++ >= 90 : stage == 1) {
-        printf("%u,end,%s\n", ticks, loop ? "loop" : "stage-2");
-        return 0;
-      }
-      sample(++tick, loop);
-    }
-    if (ticks && scanf("%2x%2x", &one, &two) != 2)
-      one = two = 0;
-    game_step(one, two);
-    if (!valid()) {
-      fprintf(stderr, "State rejected at frame %u\n", ticks);
+  for (int f = 0;; ++f) {
+    int a = f ? getchar() : 0, b = f ? getchar() : 0;
+    if (a < 0 && b < 0) break;
+    if (b < 0) return 1;
+    game_step(a,b);
+    if (!valid() || ticks != unsigned(f+1)) {
+      fprintf(stderr, "%s invalid state at %d\n", argv[1], f);
       return 1;
     }
-    if (video) {
-      const auto image = game_framebuffer(0);
-      u32 h = 2166136261u;
-      for (int i = 8 * 256; i < 232 * 256; i++)
-        h = (h ^ (image[i] & 0xffffff)) * 16777619;
-      printf("%u\n", h);
-      if (ticks > 5500)
-        return 0;
+    if (demo) {
+      ++previews;
+    } else if (phase == Running && mode == FIELD) {
+      if (players != ports || stage != completed % 70 || spawned > 20 || defeated > spawned ||
+          scores[0] % 100 || scores[1] % 100) {
+        fprintf(stderr, "%s battle invariant at %d, stage %d\n", argv[1], f, stage+1);
+        return 1;
+      }
+      ++fights;
+    } else if (phase == ShowPage && !elapsed && page_mode == RESULT) {
+      if (defeated != 20 || ending != STAGE_WON || ruined) return 1;
+      ++completed;
+    } else if (phase == ShowPage && !elapsed && page_mode == OVER) {
+      if (ending != STAGE_LOST || (!ruined && (lives[0] || lives[1]))) return 1;
+      ++losses;
     }
-    if (!video && tick && phase == ShowPage && page_mode == TITLE) {
-      printf("%u,end,title\n", ticks - 4);
-      return 0;
+    // game_save ends in a little-endian checksum covering the full state,
+    // including the visible tile map, sprite table, palette and audio state.
+    const u8 *saved = game_save();
+    fwrite(saved + game_save_size() - 4, 1, 4, stdout);
+    if (!loop) {
+      const auto pixels = game_framebuffer(0);
+      u32 frame_hash = 2166136261u;
+      for (int j = 0; j < 256 * 240; ++j)
+        frame_hash = (frame_hash ^ pixels[j]) * 16777619u;
+      fwrite(&frame_hash, 4, 1, stdout);
     }
   }
-  return 1;
+  const bool finish = ports == 2 ? losses == 1 : completed == (loop ? 70 : 1);
+  if (demo_run ? previews < 1000 : (!fights || !finish)) {
+    fprintf(stderr, "%s incomplete: %d wins, %d demo frames\n", argv[1], completed, previews);
+    return 1;
+  }
 }

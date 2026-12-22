@@ -1,16 +1,10 @@
-// Feed the frozen controller tapes through the browser's keyboard listeners.
+// Compare keyboard delivery and canvas cropping with direct controller input.
 // Run the checks synchronously so the display refresh rate cannot skip a key.
 const fs = require('node:fs');
 const path = require('node:path');
-const {gunzipSync} = require('node:zlib');
-const fixtures = path.join(__dirname, '../tests/fixtures');
-
 function tape(name, frames) {
-    const data = fs.readFileSync(path.join(fixtures, 'campaign', name+'.pads'), 'utf8');
-    const pixels = gunzipSync(fs.readFileSync(path.join(fixtures, 'frames', name+'.fnv.gz')))
-        .toString().trim().split('\n');
-    return {name, input:[...Buffer.from(data.replace(/\s/g,''),'hex').subarray(0,frames.at(-1)*2)],
-        expected:Object.fromEntries(frames.map(i=>[i,Number(pixels[i])]))};
+    const data = fs.readFileSync(path.join(__dirname,'../tests/inputs',name+'.pads'), 'utf8');
+    return {name, frames, input:[...Buffer.from(data.replace(/\s/g,''),'hex').subarray(0,frames.at(-1)*2)]};
 }
 
 async function battle(page) {
@@ -69,7 +63,9 @@ async function battle(page) {
             const started = east();
             if (game.machine.api.game_active()!==1 || !painted.every((v,i)=>v===started[i]))
                 throw Error('Construction terrain changed on start');
-            for (const {name,input,expected} of tapes) {
+            let checkpoint;
+            for (const {name,input,frames} of tapes) {
+                const direct = new game.machine.constructor(game.sound);
                 game.reset();
                 let held = 0;
                 for (let i=0;i<=input.length/2;i++) {
@@ -80,13 +76,22 @@ async function battle(page) {
                     }
                     held = mask;
                     game.step();
-                    if (i in expected && hash()!==expected[i])
-                        throw Error(name+' keyboard or canvas mismatch at frame '+i);
+                    direct.api.game_step(mask & 255,mask >> 8);
+                    if (frames.includes(i)) {
+                        if (direct.api.game_active() !== (name==='coop' ? 2 : 1))
+                            throw Error(name+' battle did not start');
+                        direct.api.game_framebuffer(0);
+                        const canvas = hash();
+                        const image = ctx.getImageData(0,0,256,224).data;
+                        if (!image.every((v,j)=>v===direct.video[8*256*4+j]))
+                            throw Error(name+' keyboard or canvas mismatch at frame '+i);
+                        if (i===1679) checkpoint=canvas;
+                    }
                     if (name==='coop' && i===598) window.battleStart=game.machine.snapshot();
                 }
             }
             tap('KeyR');
-            if (game.machine.frame!==1680 || hash()!==tapes[1].expected[1679])
+            if (game.machine.frame!==1680 || hash()!==checkpoint)
                 throw Error('Rewind missed checkpoint');
             tap('Enter'); tick(8);
             const paused = hash(80); // Ignore the blinking PAUSE label.

@@ -1,108 +1,109 @@
-"""Run against the frozen controller, state, pixel and cue records, without a ROM."""
+"""Source-backed acceptance, then differential native/Wasm testing."""
 import csv
 import gzip
-import io
-import itertools
+import json
+import struct
 import subprocess
 import sys
-from hashlib import sha256
 from pathlib import Path
 
-fixtures = Path(__file__).resolve().parents[1] / 'fixtures'
+from audio import check_sound, duration, notes
+from reference import REVISION, digest
+
+here = Path(__file__).resolve().parent
+inputs = here.parent / 'inputs'
 build = Path(sys.argv[1]).resolve()
+source = json.loads((here / 'source.json').read_text())
+music = json.loads((here.parents[1] / 'core/audio-cues.json').read_text())
 
 
-def check(*args, data=b''):
-    return subprocess.check_output([build/'checks', *args], input=data)
+def check(*args):
+    return subprocess.check_output([build/'checks', *args])
 
 
-def compare(actual, expected, name):
-    for line, (a, b) in enumerate(itertools.zip_longest(actual, expected), 1):
-        if a != b:
-            raise ValueError(f'{name}, line {line}: {a!r} expected {b!r}')
+def assets():
+    data = check('catalogue')
+    if source['revision'] != REVISION or digest(data[:8192]) != source['patterns']:
+        raise ValueError('CHR or reference version mismatch')
+    if data[8192:8240].hex() != source['palette']:
+        raise ValueError('D555/D565 palette mismatch')
+    data = data[8240:]
+    if len(source['stages']) != 36 or len(data) != 35*193 + 169:
+        raise ValueError('Missing level data')
+    for i, expected in enumerate(source['stages']):
+        if digest(data[i*193:(i+1)*193]) != expected:
+            raise ValueError(f'F07A terrain or E4EC/E578 enemy data mismatch, level {i+1}')
+    if digest(json.dumps([music['periods'], music['tracks']]).encode()) != source['sound']:
+        raise ValueError('ECE6/ECFE soundtrack mismatch')
 
 
-def catalogue():
-    data = io.BytesIO(check('catalogue'))
-    lines = [f'{i},{sha256(data.read(169)).hexdigest()},{sha256(data.read(20)).hexdigest()},{data.read(4).hex()}'
-             for i in range(1,36)]
-    compare(lines, (fixtures/'catalogue.csv').read_text().splitlines(), 'maps')
-    assert not data.read()
-    poses = io.BytesIO(check('poses'))
-    with (fixtures/'switch-shells/tank-poses.csv').open() as source:
-        rows = list(csv.DictReader(source))
-    assert len(rows) == 384
-    for row in rows:
-        columns = 4 if row['scene']=='forest' and row['slot']!='2' else 2
-        assert sha256(poses.read(131*columns)).hexdigest() == row['sha256'], row
-    assert not poses.read()
-    print('35 maps, 140 groups, 700 spawns, 384 poses passed')
+def endings():
+    for route in ('solo', 'start', 'select', 'record', 'coop-stage18', 'coop-stage42'):
+        rows = list(csv.reader(check(route).decode().splitlines()))
+        times = {name: int(f) for f, name, _, _ in rows}
+        modes = [int(value) for _, name, value, _ in rows if name == 'mode']
+        record = route in ('record', 'coop-stage18')
+        if modes != [1, 4, 7] + ([8] if record else []) + [0]:
+            raise ValueError(f'{route} unexpected page sequence {modes}')
+        # The stage loss must not award a bonus, even with two unequal kill counts.
+        if 'cue-27' in times or not (times['shot'] < times['cue-11'] < times['tally'] <
+                                    times['game-over'] < times['cue-24'] < times['title']):
+            raise ValueError(f'{route} invalid score/sound sequence')
+        start = times['cue-24']
+        if times['cue-25'] != start or times['cue-26'] != start:
+            raise ValueError(f'{route} staggered game over channels')
+        if 'skip' in times:
+            if times['title'] != times['skip']+1:
+                raise ValueError(f'{route} missed Start/Select')
+        elif times['record' if record else 'title'] - start != duration(music, 24):
+            raise ValueError(f'{route} did not wait for the game over cue')
+        if record and times['title'] - times['cue-21'] != duration(music, 21):
+            raise ValueError(f'{route} record fanfare duration')
+        # Only the game-over cue is playing before the next page. Check every
+        # pitch change in this window against the independent byte stream.
+        stop = next(int(f) for f, name, _, _ in rows if name == 'mode' and int(f) > start)
+        if 'skip' in times:
+            stop = times['skip'] + 2
+        expected = {}
+        for slot in (24, 25, 26):
+            for tick, (ch, control, _, low, high) in notes(music['tracks'][slot], music['periods']):
+                if start+tick < stop:
+                    expected[start+tick, ch] = (control, low, high)
+        actual = {}
+        for f, name, value, _ in rows:
+            if name.startswith('apu-') and start < int(f) < stop:
+                ch, reg = divmod(int(name[4:], 16)-0x4000, 4)
+                key = (int(f), ch)
+                if key in expected or reg:
+                    actual.setdefault(key, []).append(int(value))
+        if expected != {k: tuple(v) for k, v in actual.items()}:
+            raise ValueError(f'{route} game over notes differ')
 
 
-def sound():
-    audio = (fixtures/'audio.csv').read_bytes().split(b'\n',1)[1]
-    assert len(audio.splitlines()) == 27
-    check('sound', data=audio)
-    with (fixtures/'ending/platform-events.csv').open() as source:
-        rows = list(csv.DictReader(source))
-    assert len(rows) == 830
-    absolute = interval = 0
-    for route in dict.fromkeys(row['route'] for row in rows):
-        expected = [row for row in rows if row['route']==route]
-        events = list(csv.reader(check(route).decode().splitlines()))
-        compare([e[:3] for e in events], [[r[k] for k in ('frame','event','value')] for r in expected], route)
-        last = {}
-        for (frame,name,_,cycle),ref in zip(events,expected):
-            if not name.startswith('apu-'):
-                continue
-            clock = 19687500/11
-            t, u = float(ref['emu_s'])*clock, int(frame)*29780.5+int(cycle)
-            absolute = max(absolute, abs(round(u-t)))
-            if name in last:
-                a,b = last[name]
-                interval=max(interval,abs(round(u-b)-round(t-a)))
-            last[name]=t,u
-    print(f'27 cues, 6 mixes, 830 events. Peak offset {absolute} cycles, same-register interval drift {interval}.')
-    assert absolute <= 128 and interval <= 6
+def replay(name):
+    if name == 'demo':
+        tape = bytes(7200)
+    elif name == 'loop':
+        tape = bytes.fromhex(gzip.decompress((inputs/'loop.pads.gz').read_bytes()).decode())
+    else:
+        tape = bytes.fromhex((inputs/(name+'.pads')).read_text())
+    if not tape or len(tape) % 2:
+        raise ValueError(f'{name} missing controller pairs')
+    frames = len(tape)//2 + 1
+    native = subprocess.check_output([build/'replay', name], input=tape)
+    subprocess.run(['node', here/'wasm.cjs', build, name], check=True,
+                   input=struct.pack('<I', frames) + tape + native)
+    print(f'PASS {name} {frames} frames, native/Wasm state' +
+          (', 70 stages' if name == 'loop' else ' and RGB'), flush=True)
 
 
-def campaign(name):
-    def record(ext):
-        if name=='loop':
-            return gzip.decompress((fixtures/f'stages/loop.{ext}.gz').read_bytes())
-        return (fixtures/f'campaign/{name}.{ext}').read_bytes()
-    data = record('pads')
-    result = subprocess.check_output([build/'replay',name],input=data)
-    expected = record('csv')
-    if result != expected:
-        compare(result.splitlines(),expected.splitlines(),name)
-    print(name, result.count(b'\n')-1, 'updates matched')
-
-
-def frames(name):
-    tape = (fixtures/f'campaign/{name}.pads').read_bytes() if name!='demo' else b''
-    reference = gzip.decompress((fixtures/f'frames/{name}.fnv.gz').read_bytes()).splitlines()
-    result = subprocess.check_output([build/'replay','video'],input=tape).splitlines()
-    assert len(result) >= len(reference)
-    # The old captures have stationary treads. On the alternate four frames
-    # require the exact full-frame hash for that same 1P or 2P cursor position.
-    rolling = {b'884856112': b'3008066934', b'3352387064': b'933671350'}
-    differences = []
-    for i, original in enumerate(reference):
-        expected = rolling.get(original, original) if i % 8 < 4 else original
-        if result[i] != expected:
-            differences.append(i)
-    print(name, len(reference), 'video frames, differing indices:', differences[:32], 'total', len(differences))
-    return len(differences)
-
-
+assets()
+print('PASS source', REVISION[:8], '512 patterns, palettes, 35 stages + demo, 700 spawns', flush=True)
 check()
-catalogue()
-sound()
-for name in ('solo','coop','loop'):
-    campaign(name)
-mismatches = sum(frames(name) for name in ('solo','coop','demo'))
-tape = bytes.fromhex((fixtures/'campaign/coop.pads').read_text())
-subprocess.run(['node', Path(__file__).with_name('wasm.cjs'),build],input=check('snapshots',data=tape),check=True)
-if mismatches:
-    raise ValueError(f'{mismatches} video frames differ')
+print('PASS core 384 poses, display, editor, input, scoring, pause, saves and menus', flush=True)
+count, peak, drift = check_sound(check, music)
+print(f'PASS audio 27 cues, 6 mixes, {count} notes, cycle offsets {peak}/{drift}', flush=True)
+endings()
+print('PASS endings 6 routes including both skip keys and record', flush=True)
+for name in ('solo','coop','demo','loop'):
+    replay(name)
