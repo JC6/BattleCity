@@ -49,9 +49,9 @@ struct Codec {
     fields(ending, ruined, tally_row, counted, totals, tally_frame);
     fields(rng, rng_index, combat_frame, clock_high);
     fields(sprite_phase);
-    fields(clock_origin, demo, paused_sprites, eliminated_timer, eliminated_side);
+    fields(clock_origin, demo, eliminated_timer, eliminated_side);
     fields(title_scroll);
-    fields(actor_slot, contact_target, title_end, wide_title);
+    fields(actor_slot, contact_target, title_players, secret_keys, secret_frame);
     fields(impact_slot, random_phase, target_x, target_y);
     fields(last_drawn, draw_x, draw_y, draw_tile, draw_palette, pointer_row);
     fields(end_sprite_x, end_sprite_y);
@@ -71,7 +71,7 @@ struct Codec {
     fields(players);
     fields(spawned, defeated, spawn_clock);
     fields(frame, used_sprites);
-    fields(cursor_x, cursor_y, brush, custom);
+    fields(cursor_x, cursor_y, brush, editor_visits);
     fields(bonus_x, bonus_y, bonus, bonus_points);
     fields(bonus_code, bonus_player);
     fields(hud_dirty, editor_painted, repeat_delay, motor);
@@ -106,7 +106,7 @@ void save(Snapshot &s) {
   auto data = s.data;
   data[0] = 'B';
   data[1] = 'C';
-  data[2] = 2;
+  data[2] = 3;
   data[3] = 0;
   Codec codec{data, false, 4};
   u32 count = codec.transfer(), check = hash(data, count);
@@ -118,7 +118,8 @@ bool valid() {
   if (synth.remainder >= 39375000 || screen.scroll > 240 || outgoing.scroll > 240 ||
       visible.scroll > 240)
     return false;
-  if (mode > RECORD_PAGE || phase > DemoIntro || players > 2 || stage >= 70 || selection > 2 ||
+  if (mode > RECORD_PAGE || phase > Credits || players > 2 || title_players > 2 ||
+      (phase == Credits && (mode != TITLE || secret_frame > 886)) || stage >= 70 || selection > 2 ||
       dirty_count > 32 || last_drawn >= 8 || bonus > 6 || tally_row > 6 || group_index > 3 ||
       cursor_x > 12 || cursor_y > 12 || brush >= 14)
     return false;
@@ -226,7 +227,7 @@ u8 *game_save() {
 }
 u32 game_save_size() { return bytes; }
 int game_load(const u8 *data, u32 size) {
-  if (!data || size != bytes || size < 8 || data[0] != 'B' || data[1] != 'C' || data[2] != 2 ||
+  if (!data || size != bytes || size < 8 || data[0] != 'B' || data[1] != 'C' || data[2] != 3 ||
       data[3])
     return 0;
   u32 check;

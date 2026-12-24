@@ -50,7 +50,7 @@ else:
 
 print('### 回归检查\n')
 if log.is_file():
-    required = ('source', 'core', 'audio', 'endings', 'solo', 'coop', 'demo', 'loop')
+    required = ('source', 'core', 'pages', 'audio', 'endings', 'solo', 'coop', 'demo', 'loop')
     passed = {}
     for line in log.read_text().splitlines():
         if line.startswith('PASS '):

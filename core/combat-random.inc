@@ -115,9 +115,9 @@ u8 entropy_byte(u8 addr) {
     if (random_phase==FIRING) {
       units=(shield_sprites&1)+(shield_sprites>>1);
     }
-    return 4+(((frame^demo^sprite_phase)&1) ? -8 : 8)*units;
+    return 4 + sprite_step()*2*units;
   }
-  case 14: return ((frame^demo^sprite_phase)&1) ? 252 : 4;
+  case 14: return sprite_step();
   case 15: return rng;
   case 16: return rng_index;
   case 17: return field_ptr;

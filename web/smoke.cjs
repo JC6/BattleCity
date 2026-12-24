@@ -161,7 +161,7 @@ async function wallpaperUpgrade(browser,url) {
     });
     gate.resolve();
     await page.waitForFunction(()=>!!game);
-    await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
+    await waitForOffline(page);
     await page.waitForFunction(async()=>!(await caches.has('battlecity-/-old')));
     await page.context().setOffline(true);
     await page.reload({waitUntil:'domcontentloaded'});
@@ -180,6 +180,13 @@ async function wallpaperUpgrade(browser,url) {
     console.log('Passed offline upgrade with selected wallpaper and immediate menu');
 }
 
+// ServiceWorkerContainer.ready can stay pending after a failed installation.
+// Give a missing worker the same bounded wait as the other browser checks.
+async function waitForOffline(page) {
+    await page.waitForFunction(() => navigator.serviceWorker.ready.then(() => true),
+        null, {timeout:30000});
+}
+
 async function run(page,url,output,seconds,offline) {
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
@@ -196,7 +203,7 @@ async function run(page,url,output,seconds,offline) {
     await page.keyboard.press('ShiftRight');
     await page.waitForFunction(()=>game.sound.active && game.sound.context?.state==='running');
     await battle(page);
-    console.log('Passed solo and co-op keyboard replays, movement, fire, rewind and pause');
+    console.log('Passed title, Construction, credits, curtain, solo and co-op keyboard replays, rewind and pause');
     const attempts=[];
     for (let i=0;i<3;i++) {
         const stats=await measure(page,seconds);
@@ -228,7 +235,7 @@ async function run(page,url,output,seconds,offline) {
     assert.equal(await page.evaluate(()=>game.preference('display')),1);
     await page.screenshot({path:output+'/screen.png'});
     await key('Escape');
-    await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
+    await waitForOffline(page);
     let warm;
     await offline(true);
     try {
@@ -266,7 +273,7 @@ async function startup(browser, url, output, network) {
         await observeStartup(page);
         await page.goto(url, {waitUntil:'domcontentloaded'});
         stats[kbps] = await firstFrame(page);
-        await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+        await waitForOffline(page);
         await page.context().setOffline(true);
         await page.reload({waitUntil:'domcontentloaded'});
         stats['warm' + kbps] = await firstFrame(page);
@@ -333,7 +340,10 @@ async function main() {
         }
         const page=await browser.newPage({viewport:{width:1280,height:720}});
         await run(page,url,output,8,async stop=>{
-            if(stop){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+            if (stop) await new Promise(resolve => {
+                server.close(resolve);
+                server.closeAllConnections();
+            });
         });
     } finally {server.close();await browser.close();}
 }

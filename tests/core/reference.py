@@ -62,6 +62,8 @@ def reference(folder):
     return dict(revision=REVISION, files={k: digest(v) for k, v in files.items()},
                 patterns=digest(patterns), stages=stages,
                 palette=(block(0xd565, 16)+block(0xd555, 16)+block(0xd595, 16)).hex(),
+                curtain=block(0xd5a5, 16).hex(),
+                record=[block(i, 4).hex() for i in range(0xd5b5, 0xd5f5, 16)],
                 sound=digest(json.dumps([periods, tracks]).encode()))
 
 

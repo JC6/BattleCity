@@ -37,6 +37,35 @@ def assets():
         raise ValueError('ECE6/ECFE soundtrack mismatch')
 
 
+def pages():
+    # D85E reads plane 0 from the upper CHR bank. Each four-pixel square
+    # contributes one bit of the 8x8 brick tile. Compare every byte, including
+    # the areas outside the letters and the attribute table.
+    patterns = (here.parents[1] / 'core/patterns.chr').read_bytes()[4096:]
+
+    def bricks(lines):
+        table = bytearray(1024)
+        for x, y, word in lines:
+            for i, code in enumerate(word):
+                for row in range(8):
+                    bits = patterns[16*code+row]
+                    for col in range(8):
+                        if bits & (128 >> col):
+                            u, v = x//4 + i*8 + col, y//4 + 1 + row
+                            table[32*(v//2)+u//2] |= 1 << ((v % 2)*2 + u % 2)
+        return table
+
+    data = check('pages')
+    if data[:16].hex() != source['curtain']:
+        raise ValueError('D5A5 curtain palette mismatch')
+    if data[16:1040] != bricks([(60, 70, b'GAME'), (60, 120, b'OVER')]):
+        raise ValueError('C5D9 game over layout mismatch')
+    if data[1040:2064] != bricks([(16, 50, b'HISCORE'), (16, 100, b'1234500')]):
+        raise ValueError('C44B/D951 record or seven-digit score mismatch')
+    if data[2064:].hex() != ''.join(source['record']):
+        raise ValueError('C486 record palette sequence mismatch')
+
+
 def endings():
     for route in ('solo', 'start', 'select', 'record', 'coop-stage18', 'coop-stage42'):
         rows = list(csv.reader(check(route).decode().splitlines()))
@@ -100,7 +129,9 @@ def replay(name):
 assets()
 print('PASS source', REVISION[:8], '512 patterns, palettes, 35 stages + demo, 700 spawns', flush=True)
 check()
-print('PASS core 384 poses, display, editor, input, scoring, pause, saves and menus', flush=True)
+pages()
+print('PASS core 384 poses, sprite priority, pause, saves, editor and menus', flush=True)
+print('PASS pages title, curtain, HUD, scoring, game over, record and credits', flush=True)
 count, peak, drift = check_sound(check, music)
 print(f'PASS audio 27 cues, 6 mixes, {count} notes, cycle offsets {peak}/{drift}', flush=True)
 endings()

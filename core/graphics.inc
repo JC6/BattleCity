@@ -26,8 +26,10 @@ void notice(u8 first, u8 n, u8 x, u8 y) {
 void quad(u8 x, u8 y, u8 tile, u8 attr, bool foliage = false) {
   for (int i = 0; i < 2; i++) {
     u8 xx = x + 8 * i;
-    bool behind = foliage && has_trees && terrain(xx + 3, y) == TREES;
-    sprite(xx, y, tile + i * 2, attr | (behind ? 32 : 0));
+    // DA2B only sets the shared priority bit. The right half inherits it.
+    if (foliage && has_trees && terrain(xx + 3, y) == TREES)
+      attr |= 32;
+    sprite(xx, y, tile + i * 2, attr);
   }
 }
 void draw_bonus() { quad(bonus_x, bonus_y, bonus_points ? 0x3b : 0x81 + 4 * bonus_code, 2); }
@@ -43,11 +45,14 @@ void shield_positions() {
   for (int i = players - 1; i >= 0; --i) {
     if (tanks[i].shield || (shield_sprites & slot_bits[i])) {
       shield_sprites |= slot_bits[i];
-      remember(tanks[i], 0x2b | ((combat_frame & 2) << 1), 2);
+      u8 tile = 0x29 + 2 * (combat_frame & 2);
+      quad(tanks[i].x, tanks[i].y, tile, 2, true);
+      remember(tanks[i], tile + 2, 2);
     }
   }
 }
 void render_tanks() {
+  const u8 clock = mode == PAUSE ? frame - clock_origin : combat_frame;
   constexpr u8 armor[] = {2, 0, 0, 1, 2, 1, 2, 2};
   constexpr u8 blast[] = {0xfb, 0xef, 0xdf, 0xfb, 0xf7, 0xf3};
   for (int i = 0; i < 8; i++) {
@@ -55,7 +60,8 @@ void render_tanks() {
     int x = t.x, y = t.y, n = t.alive;
     if (!n)
       continue;
-    last_drawn = i;
+    if (mode != PAUSE)
+      last_drawn = i;
     if (n >= DYING) {
       bool points = i >= 2 && t.kind != 4 && n < 39;
       bool large = n >= 42 && n < 48;
@@ -65,36 +71,37 @@ void render_tanks() {
           quad(x - 8 + 16 * (q & 1), y - 8 + 16 * (q >> 1), (n < 45 ? 0xe1 : 0xd1) + q * 4, 3);
       } else
         quad(x, y, tile, 3);
-      remember(t, tile + 2, 3, large ? 32 : 24);
+      if (mode != PAUSE)
+        remember(t, tile + 2, 3, large ? 32 : 24);
     } else if (n > ACTIVE) {
       n = (n >= 16 ? n - 14 : n) - 8;
       u8 tile = 0xa1 | (((n < 0 ? -n : n) * 2) & 12);
-      quad(x, y, tile, 3);
-      remember(t, tile + 2, 3);
+      quad(x, y, tile, 3, true);
+      if (mode != PAUSE)
+        remember(t, tile + 2, 3);
     } else {
       int kind = i < 2 ? t.stars : 4 + t.kind;
       u8 tile = (kind << 5) | (((-t.dir) & 3) << 3) | (tread[i] >> 1);
       u8 color = i < 2       ? i
-                 : t.carrier ? (combat_frame & 8 ? 3 : 2)
+                 : t.carrier ? (clock & 8 ? 3 : 2)
                  : t.hp < 2  ? 2
-                             : armor[(combat_frame & 1) * 4 + t.hp - 1];
-      if (i >= 2 || !t.stun || !(combat_frame & 8)) {
+                             : armor[(clock & 1) * 4 + t.hp - 1];
+      if (i >= 2 || !t.stun || !(clock & 8))
         quad(x, y, tile, color, true);
-        if (i < 2 && (shield_sprites & slot_bits[i]))
-          quad(x, y, 0x29 + 2 * (combat_frame & 2), 2, true);
-      }
-      remember(t, tile + 2, color);
+      if (mode != PAUSE)
+        remember(t, tile + 2, color);
     }
   }
 }
 void draw_shots() {
-  for (int i = 0; i < 10; i++) {
+  for (int i = LIVE_SHOTS - 1; i >= 0; --i) {
     Shot &s = shots[i];
     u8 b = shot_blast[i];
     if (s.active)
-      sprite(s.x - 3, s.y - 6, 0xb1 + 2 * ((-s.dir) & 3), 2);
+      sprite(s.x - 3, s.y - 6, 0xb1 + 2 * ((-s.dir) & 3),
+             has_trees && terrain(s.x, s.y - 6) == TREES ? 0x22 : 2);
     else if (b)
-      quad(s.x - 6, s.y - 6, b < 4 ? 0xf9 : b < 7 ? 0xf5 : 0xf1, 3);
+      quad(s.x - 6, s.y - 6, b < 4 ? 0xf9 : b < 7 ? 0xf5 : 0xf1, 3, true);
   }
 }
 void remember_end_shots() {

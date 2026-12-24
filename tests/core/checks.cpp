@@ -47,6 +47,8 @@ static void poses_test() {
             tread[slot] = step * 8;
             hide_sprites();
             int first = used_sprites = scene == 3 ? 244 : 0;
+            players = 2;
+            shield_positions();
             render_tanks();
             // DFE9 and DA73 select independent columns and a four-tile tread.
             int facing[] = {0, 24, 16, 8};
@@ -56,8 +58,9 @@ static void poses_test() {
             for (int c = 0; c < columns; ++c) {
               const auto s = OAM + first + c * 4;
               REQUIRE(s[0] == t.y + 16 && s[3] == t.x + 16 + 8 * (c & 1));
-              REQUIRE(s[1] == (c < 2 ? tile : 0x29) + (c & 1) * 2);
-              REQUIRE(s[2] == ((c < 2 ? slot : 2) | (has_trees && !(c & 1) ? 32 : 0)));
+              bool shield = columns == 4 && c < 2;
+              REQUIRE(s[1] == (shield ? 0x29 : tile) + (c & 1) * 2);
+              REQUIRE(s[2] == ((shield ? 2 : slot) | (has_trees ? 32 : 0)));
             }
           }
         }
@@ -200,7 +203,7 @@ static void custom_stage_test() {
       if (code == 10) {
         next_stage();
         tap(0, 125);
-        REQUIRE(!custom && stage == selected + 1 && mode == FIELD);
+        REQUIRE(!editor_visits && stage == selected + 1 && mode == FIELD);
         REQUIRE(board[149] == (BRICK << 4 | 12));
       }
       REQUIRE(game_load(edited.data, bytes));
@@ -253,7 +256,7 @@ static void controls_test() {
 
 static void shovel_test() {
   game_reset();
-  custom = players = 1;
+  editor_visits = players = 1;
   lives[0] = 3;
   memset(design, decode(10), sizeof design);
   start_stage();
@@ -377,7 +380,7 @@ static void editor_test() {
 
 static void state_test() {
   game_init(48000);
-  REQUIRE(bytes > 0 && bytes <= sizeof scratch.data);
+  REQUIRE(bytes > 0 && bytes <= sizeof scratch.data && game_save()[2] == 3);
   for (int i = 0; i < 600; i++)
     game_step(i == 330 || i == 420 ? 8 : 0, 0);
   REQUIRE(mode == FIELD && players == 1);
@@ -403,6 +406,11 @@ static void state_test() {
   REQUIRE(game_frame() == 720);
   REQUIRE(game_rewind() && game_frame() == 660);
   REQUIRE(!game_rewind());
+  Snapshot obsolete = saved;
+  obsolete.data[2] = 2;
+  u32 checksum = hash(obsolete.data, bytes - 4);
+  Codec{obsolete.data, false, bytes - 4}.field(checksum);
+  REQUIRE(!game_load(obsolete.data, bytes) && game_frame() == 660);
   saved.data[22] ^= 1;
   REQUIRE(!game_load(saved.data, bytes) && game_frame() == 660);
   REQUIRE(!game_load(saved.data, bytes - 1));
@@ -419,7 +427,7 @@ static void state_test() {
   game_step(0, 0);
   for (int i = 0; i < 10; i++)
     game_step(0, 0);
-  REQUIRE(custom && mode == TITLE && !demo);
+  REQUIRE(editor_visits && mode == TITLE && !demo);
   // Exit the idle demonstration and enter Construction with one pad.
   game_reset();
   for (int f = 0; f < 1100; f++)
@@ -555,6 +563,8 @@ int main(int argc, char **argv) {
   if (argc == 2) {
     if (!strcmp(argv[1], "catalogue"))
       catalogue();
+    else if (!strcmp(argv[1], "pages"))
+      pages();
     else if (!strcmp(argv[1], "sound"))
       sound_test();
     else
@@ -564,6 +574,14 @@ int main(int argc, char **argv) {
   poses_test();
   combat_test();
   display_test();
+  curtain_test();
+  title_return_test();
+  scores_test();
+  over_test();
+  priority_test();
+  layering_test();
+  pause_visuals_test();
+  secret_test();
   custom_stage_test();
   controls_test();
   shovel_test();
@@ -571,4 +589,5 @@ int main(int argc, char **argv) {
   state_test();
   editor_test();
   menu_test();
+  return 0;
 }

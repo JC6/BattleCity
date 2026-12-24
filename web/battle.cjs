@@ -44,6 +44,41 @@ async function battle(page) {
                 ctx.drawImage(game.canvas,0,0);
                 return ctx.getImageData(128,200,16,16).data;
             };
+            // Exit attract mode, then enter and leave Construction with one pad.
+            // The demo uses two tanks but must not add a second score to the title.
+            tick(1100);
+            enter('Enter',45);
+            const heading = hash(24);
+            enter('ShiftRight');
+            enter('ShiftRight');
+            for (let visit=0;visit<7;visit++) {
+                enter('Enter',35);
+                enter('Enter',20);
+                if (heading!==hash(24)) throw Error('Title changed after Construction');
+            }
+            enter('ShiftRight');
+            const chord = (direction,fire) => {
+                key(direction,true);
+                enter(fire,3);
+                key(direction,false);
+                tick(2);
+            };
+            for (let i=0;i<8;i++) chord('KeyS','KeyN');
+            for (let i=0;i<12;i++) chord('KeyD','KeyM');
+            enter('Enter',145);
+            hash();
+            if (!ctx.getImageData(64,56,128,8).data.some((v,i)=>i%4===0 && v===255))
+                throw Error('Credit line missing');
+            tick(775);
+            hash();
+            const curtain=ctx.getImageData(0,0,256,224).data;
+            for (let i=0;i<curtain.length;i+=4) {
+                const y=i>>10, x=(i>>2)&255;
+                if (y>=104 && y<112 && x>=96 && x<160) continue;
+                if (curtain[i]!==98 || curtain[i+1]!==98 || curtain[i+2]!==98)
+                    throw Error('Stage curtain background mismatch');
+            }
+            game.reset();
             tick(300);
             enter('KeyS');
             enter('ShiftRight');
@@ -94,11 +129,13 @@ async function battle(page) {
             if (game.machine.frame!==1680 || hash()!==checkpoint)
                 throw Error('Rewind missed checkpoint');
             tap('Enter'); tick(8);
-            const paused = hash(80); // Ignore the blinking PAUSE label.
-            tick(40);
-            if (hash(80)!==paused) throw Error('Battle continued during pause');
+            const paused = hash();
+            tick(16);
+            if (hash()===paused) throw Error('Pause animation stopped');
+            tick(48); // Realign the label, palette and sprite priority phases.
+            if (hash()!==paused) throw Error('Battle continued during pause');
             tap('Enter'); tick(40);
-            if (hash(80)===paused) throw Error('Battle did not resume');
+            if (hash()===paused) throw Error('Battle did not resume');
         } finally {
             game.sound.push = push;
         }
@@ -107,6 +144,7 @@ async function battle(page) {
 
 async function measure(page,seconds) {
     await page.evaluate(() => {
+        if (window.battleStart.data[2]!==3) throw Error('Unexpected save format');
         if (!game.machine.restore(window.battleStart)) throw Error('Cannot restore battle');
         game.resume();
         game.paint();

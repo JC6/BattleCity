@@ -54,6 +54,8 @@ void ending_case(const char *route) {
               0);
     if (f < 710)
       continue;
+    if (mode == GAME_OVER_PAGE && !visible.blank && phase == Running)
+      REQUIRE(!memcmp(visible.colors, palettes, 16));
     if (over > 0 && f <= over + 125) {
       for (int i = 0; i < event_count; i++) {
         auto e = events[i];

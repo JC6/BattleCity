@@ -98,9 +98,10 @@ static void finish_loss_tally(void);
 static void draw_game_over(void);
 u8 rng, rng_index, combat_frame, clock_high;
 u8 sprite_phase;
-u8 clock_origin, demo, paused_sprites, eliminated_timer, eliminated_side;
+u8 clock_origin, demo, eliminated_timer, eliminated_side;
 u8 title_scroll;
-u8 actor_slot, contact_target, title_end, wide_title;
+u8 actor_slot, contact_target, title_players, secret_keys;
+u16 secret_frame;
 u8 impact_slot, random_phase, target_x, target_y;
 u8 last_drawn, draw_x, draw_y, draw_tile, draw_palette, pointer_row;
 u8 end_sprite_x, end_sprite_y;
@@ -123,7 +124,7 @@ u8 mode, page_mode, selection, stage;
 u8 players;
 u8 spawned, defeated, spawn_clock;
 u8 frame, used_sprites;
-u8 cursor_x, cursor_y, brush, custom;
+u8 cursor_x, cursor_y, brush, editor_visits;
 u8 bonus_x, bonus_y, bonus, bonus_points;
 u8 bonus_code, bonus_player;
 u8 hud_dirty, editor_painted, repeat_delay, motor;
@@ -142,7 +143,8 @@ enum Phase : u8 {
   Reveal,
   ShowPage,
   LossDelay,
-  DemoIntro
+  DemoIntro,
+  Credits
 };
 u8 phase, elapsed, delay, going_next, demo_wait, pending[2], held[2], input[2], OAM[256];
 u32 ticks;
@@ -209,10 +211,14 @@ static void enqueue(u16 addr, u8 tile) {
   }
 }
 u8 random8(void);
+// DA93 starts at byte 4. The descending pass wraps through byte 0.
+static int sprite_step() { return (frame ^ demo ^ sprite_phase) & 1 ? -4 : 4; }
 static void sprite(u8 x, u8 y, u8 tile, u8 palette) {
   u8 i = used_sprites;
   if (i >= 252)
     return;
+  if (mode == FIELD || mode == PAUSE)
+    i = 4 + sprite_step() * (i / 4);
   OAM[i] = y + 16;
   OAM[i + 1] = tile;
   OAM[i + 2] = palette;
@@ -242,17 +248,20 @@ static void brick_word(int x, int y, const char *word) {
   }
 }
 
-static void title_score(u32 score) {
-  if (score)
-    number(title_end - 7, 3, score, 7);
+// D1C8, CF30 and CF6E skip the millions digit. D951 uses all seven.
+static void title_score(u8 end, u32 score) {
+  if (score % 1000000)
+    number(end - 6, 3, score, 6);
   else
-    text(title_end - 2, 3, "00");
+    text(end - 2, 3, "00");
 }
 static void title(void) {
-  u8 show_second = demo ? selection == 1 : players == 2;
+  if (demo)
+    players = title_players;
+  bool show_second = players == 2;
   begin_screen();
-  wide_title = high_digits[0] || score_digits[0][0] || (show_second && score_digits[1][0]);
   title_scroll = demo ? 3 : 1;
+  secret_keys = 0;
   sprite_phase = 0;
   demo = 0;
   page_mode = TITLE;
@@ -264,15 +273,12 @@ static void title(void) {
   memcpy(screen.colors, text_palette, sizeof text_palette);
   brick_word(26, 46, "BATTLE");
   brick_word(60, 86, "CITY");
-  title_end = 10;
-  title_score(scores[0]);
-  title_end = 20;
-  title_score(high_score);
-  text(wide_title ? 1 : 2, 3, "\x5e-");
-  text(wide_title ? 10 : 11, 3, "HI-");
+  title_score(10, scores[0]);
+  title_score(20, high_score);
+  text(2, 3, "\x5e-");
+  text(11, 3, "HI-");
   if (show_second) {
-    title_end = wide_title ? 30 : 29;
-    title_score(scores[1]);
+    title_score(29, scores[1]);
     text(21, 3, "\x5f-");
   }
   text(11, 17, "1 PLAYER");
@@ -330,7 +336,7 @@ static void fortress(u8 material) {
   board[12 * 13 + 7] = wall + 5;
 }
 static void finish_map(void) {
-  if (custom) {
+  if (editor_visits) {
     // Construction restores the eagle alone. Its five neighbours belong to the player.
     place_base();
     return;
@@ -370,6 +376,11 @@ static void editor_cursor() {
 static void close_curtain(void) {
   clear_audio();
   hide_sprites();
+  // C159 switches from the title/score page back to the field nametable.
+  if (going_next || editor_visits)
+    memcpy(screen.table, outgoing.table, sizeof screen.table);
+  else
+    memset(screen.table, 0, sizeof screen.table);
   memcpy(screen.colors, palettes, sizeof palettes);
   for (int i = 0; i < 4; ++i)
     screen.colors[3 + i * 4] = 0;
@@ -387,18 +398,6 @@ static void arena_row(u8 *dest, u8 y) {
   if (y >= 2 && y < 28)
     for (u8 x = 0; x < 26; ++x)
       dest[x + 2] = field_tile(x, y - 2);
-  if (mode == EDIT)
-    return;
-  if (y >= 3 && y <= 12)
-    dest[29] = dest[30] = 0x6a;
-  if (y == 17 || (players == 2 && y == 20)) {
-    dest[29] = y == 17 ? 0x58 : 0x5a;
-    dest[30] = 0x13;
-  }
-  if (y == 23 || y == 24) {
-    dest[29] = 0x6c + (y - 23);
-    dest[30] = 0xfc + (y - 23);
-  }
 }
 static void field_screen(void) {
   begin_screen();
@@ -453,7 +452,7 @@ static void start_stage(void) {
     PLAY_CUE(STAGE_TRIANGLE);
     PLAY_CUE(STAGE_PULSE2);
   }
-  if (custom && !demo) {
+  if (editor_visits && !demo) {
     memcpy(board, design, sizeof board);
   } else {
     for (int cell = 0; cell < 169; ++cell)
@@ -488,7 +487,7 @@ static void start_stage(void) {
   if (demo)
     field_screen();
   else
-    enter(Loading, custom ? 0 : 13);
+    enter(Loading, editor_visits ? 0 : 13);
 }
 static void spawn_players() {
   u8 i, stars;
@@ -501,10 +500,23 @@ static void spawn_players() {
       tanks[i].stars = stars;
     }
 }
-static void show_hud() {
-  hud_row = players == 2 ? 21 : 18;
-  hud_number(25, stage + 1);
-  hud_dirty = 1;
+// C377, C37D and C859 separate the three writes by one vblank each.
+static void open_panel(int step) {
+  if (step == 0) {
+    for (int y = 3; y <= 12; ++y)
+      memset(screen.table + y * 32 + 29, 0x6a, 2);
+  } else if (step == 1) {
+    memcpy(screen.table + 17 * 32 + 29, "\x58\x13", 2);
+    if (players == 2)
+      memcpy(screen.table + 20 * 32 + 29, "\x5a\x13", 2);
+    for (u8 i = 0; i < 2; ++i) {
+      enqueue(0x22fdu + i * 32, 0x6c + i);
+      enqueue(0x22feu + i * 32, 0xfc + i);
+    }
+    hud_row = players == 2 ? 21 : 18;
+    hud_number(25, stage + 1);
+    hud_dirty = 1;
+  }
 }
 static void ready() {
   if (demo) {
@@ -527,11 +539,11 @@ static void award(u8 player, u8 hundreds);
 static void next_stage(void) {
   /* Three display frames during the map transition have NMI disabled. */
   sprite_phase ^= 1;
-  custom = 0;
+  editor_visits = 0;
   stage = (stage + 1) % 70;
   enter(Transition);
 }
-#define SCORE_COLUMN(p) ((p) ? 22 : 4)
+#define SCORE_COLUMN(p) ((p) ? 23 : 5)
 static void result(void) {
   u8 p, k, q, start = video_clock;
   /* The reference suspends the game clock while drawing the score page. */
@@ -549,8 +561,7 @@ static void result(void) {
   memset(screen.table + 0x3c4, 0xa0, 4);
   text(8, 3, "HI-SCORE");
   /* Keep the last digit at column 23. */
-  k = high_digits[0] != 0;
-  number(18 - k, 3, high_score, 6 + k);
+  number(18, 3, high_score, 6);
   text(12, 5, "STAGE");
   number(18, 5, stage + 1, 2);
   text(6, 23, "TOTAL");
@@ -559,7 +570,7 @@ static void result(void) {
     put(0x5c);
   for (p = 0; p < players; ++p) {
     text(p ? 21 : 3, 7, p ? "\x5f-PLAYER" : "\x5e-PLAYER");
-    number(SCORE_COLUMN(p), 9, scores[p], 7);
+    number(SCORE_COLUMN(p), 9, scores[p], 6);
     totals[p] = counted[p] = 0;
     for (k = 0; k < 4; ++k) {
       text(p ? 26 : 8, 12 + k * 3, "PTS");
@@ -580,13 +591,12 @@ static void queue_digits(u16 end, u16 n) {
     n /= 10;
   } while (n);
 }
-/* In-place updates use cached digits and clear all seven columns, including
-   when an award rolls the score back to zero. */
+// Clear all six visible columns when the bonus carries into the millions.
 static void refresh_score(u8 p) {
   u8 n, blank = 1, tile;
   u8 column = 0x20 + SCORE_COLUMN(p);
   const u8 *digits = score_digits[p];
-  for (n = 0; n < 7; ++n) {
+  for (n = 1; n < 7; ++n) {
     tile = digits[n];
     if (tile || n == 6)
       blank = 0;
@@ -653,13 +663,13 @@ static void tally(void) {
 /* Keep the three-frame loss delay outside the timing-sensitive tally. */
 static void finish_loss_tally(void) { enter(LossDelay); }
 static void game_over_page(void) {
-  custom = 0;
+  editor_visits = 0;
   draw_game_over();
 }
 static void draw_game_over(void) {
   begin_screen();
   page_mode = GAME_OVER_PAGE;
-  memcpy(screen.colors, text_palette, sizeof text_palette);
+  memcpy(screen.colors, palettes, sizeof palettes);
   brick_word(60, 70, "GAME");
   brick_word(60, 120, "OVER");
   enter(ShowPage, 5);
@@ -1077,6 +1087,22 @@ static u8 pad_direction(u8 pad) {
   return (pad & 1) ? 3 : (pad & 2) ? 1 : (pad & 4) ? 2 : 0;
 }
 
+// E23B, E0D8 and DEA6 still run on pause. Shields belong to the
+// movement pass. During the demo and stage ending, bullets are drawn last.
+static void draw_actors(u8 clock) {
+  if (bonus_x && bonus_points && !--bonus_points)
+    bonus_x = 0;
+  if (bonus_x && (bonus_points || (bonus && (clock & 8))))
+    draw_bonus();
+  bool last = demo || (ending && end_delay <= 256);
+  if (!last)
+    draw_shots();
+  render_tanks();
+  if (last) {
+    draw_shots();
+    remember_end_shots();
+  }
+}
 static void play(void) {
   u8 i;
   if ((u8)(frame - clock_origin) % 64 < (combat_frame & 63))
@@ -1164,6 +1190,7 @@ static void play(void) {
   advance_shots();
   shoot_players();
   random_phase = FIRING;
+  hide_sprites();
   shield_positions();
   if (!freeze)
     enemy_fire_rolls();
@@ -1194,11 +1221,6 @@ static void play(void) {
       hud_number(21, lives[1] ? lives[1] - 1 : 0);
     hud_dirty = 0;
   }
-  hide_sprites();
-  render_tanks();
-  draw_shots();
-  if (demo || (ending && end_delay <= 256))
-    remember_end_shots();
   if (eliminated_timer && !ending) {
     u8 distance = 208 - eliminated_timer;
     if (distance > 48)
@@ -1215,10 +1237,7 @@ static void play(void) {
     enqueue(0x3f05, (combat_frame & 32) ? 60 : 18);
     enqueue(0x3f06, (combat_frame & 32) ? 18 : 60);
   }
-  if (bonus_x && bonus_points && !--bonus_points)
-    bonus_x = 0;
-  if (bonus_x && (bonus_points || (bonus && (combat_frame & 8))))
-    draw_bonus();
+  draw_actors(combat_frame);
   if ((ending == STAGE_WON && end_delay == 128) || (ending == STAGE_LOST && end_delay == 256)) {
     STOP_CUE(PLAYER_MOTOR);
     STOP_CUE(ENEMY_MOTOR);
@@ -1272,13 +1291,74 @@ static void edit(void) {
     }
   }
   if (p & START) {
-    custom = 1;
+    ++editor_visits;
     title();
     title_scroll = 0;
     title_cursor();
     return;
   }
   editor_cursor();
+}
+static void start_selection() {
+  stage = 0;
+  if (selection == 2) {
+    if (editor_visits)
+      memcpy(board, design, sizeof board);
+    else {
+      memset(board, 0, sizeof board);
+      fortress(BRICK);
+      memcpy(design, board, sizeof design);
+    }
+    mode = EDIT;
+    brush = editor_painted = repeat_delay = 0;
+    cursor_x = cursor_y = 0;
+    field_screen();
+  } else {
+    players = selection + 1;
+    lives[0] = lives[1] = 3;
+    scores[0] = scores[1] = 0;
+    memset(score_digits, 0, sizeof(score_digits));
+    next_life[0] = next_life[1] = 20000ul;
+    tanks[0].stars = tanks[1].stars = 0;
+    going_next = 0;
+    close_curtain();
+  }
+}
+// C49C waits two 64-frame intervals before printing the first line. C575
+// displays seven four-frame poses, then lowers the final sprite to Y=$F8.
+static void credits() {
+  int n = ++secret_frame;
+  pending[0] = pending[1] = 0;
+  screen.blank = 0;
+  if (n <= 640) {
+    if (!(n & 63)) {
+      clock_origin = video_clock;
+      if (n >= 128 && n <= 320) {
+        constexpr const char *lines[] = {"THIS PROGRAM WAS", "WRITTEN BY", "OPEN-REACH",
+                                         "WHO LOVES NORIKO"};
+        text(8, 4 + n / 32, lines[n / 64 - 2]);
+      } else if (n >= 384)
+        text(8 + (n - 384) / 64, 16, "\x69");
+    }
+    return;
+  }
+  hide_sprites();
+  if (n <= 668) {
+    int pose = (n - 641) / 4;
+    notice(0xa1 + 4 * (pose <= 3 ? pose : 6 - pose), 2, 96, 6);
+  } else if (n <= 886) {
+    sprite(96, 6 + n - 668, 0x9d, 1);
+    sprite(104, 6 + n - 668, 0x9f, 1);
+  } else {
+    // C55D clears the constructed field before dispatching the selected mode.
+    memset(design, 0, sizeof design);
+    memset(outgoing.table, 0, sizeof outgoing.table);
+    for (int y = 0; y < 30; ++y)
+      memset(outgoing.table + y * 32, 0x11, 32);
+    for (int y = 2; y < 28; ++y)
+      memset(outgoing.table + y * 32 + 2, 0, 26);
+    start_selection();
+  }
 }
 static void update() {
   for (int i = 0; i < 2; i++) {
@@ -1287,7 +1367,6 @@ static void update() {
     pending[i] = 0;
   }
   frame = video_clock;
-  u8 i;
   switch (mode) {
   case TITLE:
     if (title_scroll) {
@@ -1298,7 +1377,8 @@ static void update() {
       }
       break;
     }
-    if (!custom && battle_ticks && !--battle_ticks) {
+    if (!editor_visits && battle_ticks && !--battle_ticks) {
+      title_players = players;
       demo = 1;
       players = 2;
       stage = 29;
@@ -1311,30 +1391,19 @@ static void update() {
       battle_ticks = 640 - ((frame - clock_origin) & 63);
       selection = (selection + 1) % 3;
     }
+    // CA04 counts edges on port 2 while the direction on port 1 is held.
+    if ((pads[0] & 4) && (press[1] & 128))
+      secret_keys += 16;
+    if ((pads[0] & 1) && (press[1] & 64))
+      --secret_keys;
     title_cursor();
     if (press[0] & START) {
-      stage = 0;
-      if (selection == 2) {
-        for (i = 0; i < 169; i++)
-          board[i] = custom ? design[i] : 0;
-        if (!custom)
-          fortress(BRICK);
-        for (i = 0; i < 169; i++)
-          design[i] = board[i];
-        mode = EDIT;
-        brush = editor_painted = repeat_delay = 0;
-        cursor_x = cursor_y = 0;
-        field_screen();
-      } else {
-        players = selection + 1;
-        lives[0] = lives[1] = 3;
-        scores[0] = scores[1] = 0;
-        memset(score_digits, 0, sizeof(score_digits));
-        next_life[0] = next_life[1] = 20000ul;
-        tanks[0].stars = tanks[1].stars = 0;
-        close_curtain();
-        going_next = 0;
-      }
+      if (editor_visits == 7 && secret_keys == 0x74) {
+        begin_screen();
+        secret_frame = 0;
+        enter(Credits);
+      } else
+        start_selection();
     }
     break;
   case CHOOSE_STAGE:
@@ -1358,16 +1427,13 @@ static void update() {
     mode = PAUSE;
     PLAY_CUE(MUSIC_PAUSE);
     audio_paused = 1;
-    paused_sprites = used_sprites;
     break;
   case EDIT:
     edit();
     break;
   case PAUSE:
-    while (used_sprites > paused_sprites) {
-      used_sprites -= 4;
-      OAM[used_sprites] = 255;
-    }
+    hide_sprites();
+    draw_actors(frame - clock_origin);
     if (press[0] & START) {
       mode = FIELD;
       audio_paused = 0;
@@ -1410,6 +1476,9 @@ void advance() {
   if (phase != Running || elapsed != 255)
     ++elapsed;
   switch (phase) {
+  case Credits:
+    credits();
+    break;
   case Boot:
     if (ticks == 20)
       title();
@@ -1428,7 +1497,7 @@ void advance() {
   }
   case Closed: {
     u8 y = elapsed - 1;
-    memset(screen.table + 32 * y, 14, 32);
+    memset(screen.table + 32 * y, 0x11, 32);
     memset(screen.table + (29 - y) * 32, 0x11, 32);
     if (elapsed == 16) {
       stage_label();
@@ -1468,8 +1537,8 @@ void advance() {
     }
     if (elapsed == 16)
       spawn_players();
-    if (elapsed == 17)
-      show_hud();
+    if (elapsed >= 17)
+      open_panel(elapsed - 17);
     if (elapsed == 18)
       ready();
     break;
@@ -1488,8 +1557,8 @@ void advance() {
       screen.blank = 0;
     if (elapsed == 22)
       spawn_players();
-    if (elapsed == 23)
-      show_hud();
+    if (elapsed == 23 || elapsed == 24)
+      open_panel(elapsed - 23);
     if (elapsed == 26)
       ready();
     break;
