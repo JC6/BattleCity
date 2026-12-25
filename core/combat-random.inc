@@ -61,7 +61,7 @@ u8 audio_entropy(u8 addr) {
   return addr==0xf0 ? (demo ? 0x24 : 0xfc) : 3;
 }
 static u8 projectiles_last(void) {
-  return demo ? (random_phase!=FIRING || !shield_sprites) : (ending && end_delay<=256);
+  return demo ? (random_phase!=FIRING || !shield_sprites) : settling;
 }
 u8 entropy_byte(u8 addr) {
   u8 i,cold=(addr&1)?255:0;
@@ -110,13 +110,7 @@ u8 entropy_byte(u8 addr) {
   case 10: return clock_high;
   case 11: return combat_frame;
   case 12: return (dirty_count<<2)+empty_spawn_bytes;
-  case 13: {
-    u8 units=0;
-    if (random_phase==FIRING) {
-      units=(shield_sprites&1)+(shield_sprites>>1);
-    }
-    return 4 + sprite_step()*2*units;
-  }
+  case 13: return 4 + (random_phase==FIRING ? sprite_step()*(used_sprites/4) : 0);
   case 14: return sprite_step();
   case 15: return rng;
   case 16: return rng_index;
@@ -124,7 +118,7 @@ u8 entropy_byte(u8 addr) {
   case 18: return field_ptr>>8;
   case 19: return 0x1d + (hud_row<<5);
   case 20: return (0x41du + (u16)hud_row*32)>>8;
-  case 0x45: return (fortify+63)>>6;
+  case 0x45: return fortify;
   case 0x46: return demo ? 2 : stage>=35;
   case 0x47: if (random_phase==DROPPING) return shell_probe_x;
              if (random_phase==FIRING && respawn_slot && !shield_sprites)
@@ -139,7 +133,7 @@ u8 entropy_byte(u8 addr) {
   case 0x4d: return 255;
   case 0x4f: case 0x50: return 0;
   case 0x51: return lives[0];
-  case 0x52: return players==2 ? lives[1] : 0;
+  case 0x52: return lives[1];
   case 0x53: return draw_tile;
   case 0x54: return random_phase==DROPPING ? collision_y>>2 : draw_x;
   case 0x55: return random_phase==DROPPING ? collision_x>>2 : draw_y;
@@ -158,7 +152,7 @@ u8 entropy_byte(u8 addr) {
   case 0x64: return collision_y;
   case 0x65: return collision_x;
   case 0x66: case 0x67: return !next_life[addr-0x66];
-  case 0x68: return 0x80;
+  case 0x68: return base_state;
   case 0x6a: return spawned%3;
   case 0x6b: return 0;
   case 0x6d: return demo;
@@ -178,7 +172,7 @@ u8 entropy_byte(u8 addr) {
   case 0x86: return bonus_x ? bonus_x+24 : 0;
   case 0x87: return bonus_y ? bonus_y+24 : cold;
   case 0x88: return bonus_code;
-  case 0x89: case 0x8a: return (tanks[addr-0x89].shield+63)>>6;
+  case 0x89: case 0x8a: return tanks[addr-0x89].shield;
   case 0x8b: case 0x8c: case 0x8d: case 0x8e: return group_left[addr-0x8b];
   case 0x8f: return group_index;
   default: return cold;

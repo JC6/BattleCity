@@ -77,7 +77,6 @@ static void display_test() {
     } else {
       award(side, 5);
     }
-    ending = STAGE_WON;
     result();
     for (int f = 0; f < 480 && tally_row < 6; ++f) game_step(0, 0);
     REQUIRE(tally_row == 6);
@@ -180,7 +179,7 @@ static void scores_test() {
   glyphs(11, 3, "HI\x6b" "654300", 48);
   glyphs(21, 3, "\x5f\x6b", 48);
   glyphs(27, 3, "00", 48);
-  ending = STAGE_WON;
+  lives[0] = 1;
   result();
   tap(0, 20);
   glyphs(18, 3, "654300", 39);
@@ -247,7 +246,7 @@ static void layering_test() {
   auto &tank = tanks[0];
   tank.x = tank.y = 80;
   tank.alive = ACTIVE;
-  tank.shield = 64;
+  tank.shield = 1;
   shots[0] = {83, 86, 0, 1};
   shots[9] = {91, 86, 1, 1};
   bonus_x = bonus_y = 80;

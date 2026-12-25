@@ -43,7 +43,10 @@ void remember(const Tank &t, u8 tile, u8 attr, int offset = 24) {
 }
 void shield_positions() {
   for (int i = players - 1; i >= 0; --i) {
-    if (tanks[i].shield || (shield_sprites & slot_bits[i])) {
+    if (tanks[i].shield) {
+      // E27C draws the final halo even when protection expires this frame.
+      if (!(combat_frame & 63))
+        --tanks[i].shield;
       shield_sprites |= slot_bits[i];
       u8 tile = 0x29 + 2 * (combat_frame & 2);
       quad(tanks[i].x, tanks[i].y, tile, 2, true);
@@ -51,8 +54,22 @@ void shield_positions() {
     }
   }
 }
+static void large_explosion(int x, int y, u8 first) {
+  for (int q = 0; q < 4; ++q)
+    quad(x - 8 + 16 * (q & 1), y - 8 + 16 * (q >> 1), first + q * 4, 3);
+}
+void base_explosion() {
+  // E2D2: expand and contract in four-frame steps around the eagle.
+  int step = base_state >> 2;
+  if (step > 5)
+    step = 10 - step;
+  if (step >= 4)
+    large_explosion(96, 192, step == 4 ? 0xd1 : 0xe1);
+  else if (step)
+    quad(96, 192, 0xf1 + (step - 1) * 4, 3);
+}
 void render_tanks() {
-  const u8 clock = mode == PAUSE ? frame - clock_origin : combat_frame;
+  const u8 clock = combat_frame;
   constexpr u8 armor[] = {2, 0, 0, 1, 2, 1, 2, 2};
   constexpr u8 blast[] = {0xfb, 0xef, 0xdf, 0xfb, 0xf7, 0xf3};
   for (int i = 0; i < 8; i++) {
@@ -66,10 +83,9 @@ void render_tanks() {
       bool points = i >= 2 && t.kind != 4 && n < 39;
       bool large = n >= 42 && n < 48;
       u8 tile = n >= 39 ? blast[(n - 39) / 3] - 2 : points ? 0xb9 + 4 * t.kind : 0xf1;
-      if (large) {
-        for (int q = 0; q < 4; q++)
-          quad(x - 8 + 16 * (q & 1), y - 8 + 16 * (q >> 1), (n < 45 ? 0xe1 : 0xd1) + q * 4, 3);
-      } else
+      if (large)
+        large_explosion(x, y, n < 45 ? 0xe1 : 0xd1);
+      else
         quad(x, y, tile, 3);
       if (mode != PAUSE)
         remember(t, tile + 2, 3, large ? 32 : 24);

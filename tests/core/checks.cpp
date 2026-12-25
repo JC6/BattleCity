@@ -42,7 +42,7 @@ static void poses_test() {
             else
               t.kind = grade;
             has_trees = scene == 1;
-            shield_sprites = has_trees ? 1 << slot : 0;
+            t.shield = has_trees && slot < 2 ? 1 : 0;
             board[70] = has_trees ? 0x45 : 0;
             tread[slot] = step * 8;
             hide_sprites();
@@ -262,7 +262,9 @@ static void shovel_test() {
   start_stage();
   tap(0, 95);
   REQUIRE(mode == FIELD && terrain(80, 176) == WATER);
-  freeze = 4096;
+  spawned = 20;
+  for (int i = 2; i < SLOTS; ++i)
+    tanks[i].alive = 0;
   set_brick_parts(80, 176, 3);
   bonus = 6;
   collect_bonus(0);
@@ -284,9 +286,9 @@ static void shovel_test() {
   tap(0);
   check(STEEL);
   REQUIRE(wall_cell(88, 192, true, false) == STEEL);
-  REQUIRE(fortify > 192);
-  tap(0, fortify - 192);
-  REQUIRE(fortify == 192);
+  REQUIRE(fortify == 20);
+  tap(0, 17 * 64 - (combat_frame & 63));
+  REQUIRE(fortify == 3);
   tap(0);
   check(BRICK);
   tap(0, 16);
@@ -295,8 +297,7 @@ static void shovel_test() {
   REQUIRE(!fortify);
   check(BRICK);
   REQUIRE(wall_cell(88, 192, true, false) == BRICK);
-  ending = STAGE_LOST;
-  ruined = 1;
+  base_state = 0;
   bonus = 6;
   collect_bonus(0);
   REQUIRE(!fortify && terrain(88, 192) == BRICK);
@@ -559,6 +560,7 @@ static void menu_test() {
 }
 #include "display.inc"
 #include "ending.inc"
+#include "battle.inc"
 int main(int argc, char **argv) {
   if (argc == 2) {
     if (!strcmp(argv[1], "catalogue"))
@@ -573,6 +575,12 @@ int main(int argc, char **argv) {
   }
   poses_test();
   combat_test();
+  last_shot_test();
+  base_test();
+  battle_clock_test();
+  pickup_test();
+  battle_snapshot_test();
+  demo_timing_test();
   display_test();
   curtain_test();
   title_return_test();

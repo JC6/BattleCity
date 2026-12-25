@@ -35,7 +35,6 @@ void ending_case(const char *route) {
       }
       spawned = 20;
       defeated = 0;
-      freeze = 4096;
       lives[0] = 3;
       lives[1] = pair ? 3 : 0;
       tanks[0].x = 64;

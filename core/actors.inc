@@ -104,13 +104,6 @@ void move_actors() {
       advance_effect(i);
       continue;
     }
-    if (t.shield) {
-      --t.shield;
-      if (i < 2)
-        shield_sprites |= slot_bits[i];
-      else if (t.shield)
-        continue;
-    }
     if (i < 2)
       drive_player(i);
     else if (!freeze && (t.kind == 1 || ((combat_frame ^ i) & 1)))
@@ -164,7 +157,7 @@ u8 wall_cell(u8 x, u8 y, bool horizontal, bool power) {
     return STEEL;
   u8 type = terrain(x, y);
   if (type == BASE)
-    return BASE;
+    return base_state == BASE_INTACT ? BASE : EMPTY;
   if (type == STEEL && !power)
     return STEEL;
   if (type != BRICK && type != STEEL)

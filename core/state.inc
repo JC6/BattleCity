@@ -43,13 +43,11 @@ struct Codec {
     fields(score_digits);
     fields(high_digits);
     fields(missing_bricks);
-    fields(freeze);
-    fields(fortify, battle_ticks);
-    fields(end_delay);
-    fields(ending, ruined, tally_row, counted, totals, tally_frame);
+    fields(freeze, fortify, battle_ticks);
+    fields(settling, base_state, tally_row, counted, totals, tally_frame);
     fields(rng, rng_index, combat_frame, clock_high);
     fields(sprite_phase);
-    fields(clock_origin, demo, eliminated_timer, eliminated_side);
+    fields(clock_origin, demo, message_timer, message_side, message_pos);
     fields(title_scroll);
     fields(actor_slot, contact_target, title_players, secret_keys, secret_frame);
     fields(impact_slot, random_phase, target_x, target_y);
@@ -118,13 +116,16 @@ bool valid() {
   if (synth.remainder >= 39375000 || screen.scroll > 240 || outgoing.scroll > 240 ||
       visible.scroll > 240)
     return false;
+  if ((base_state != BASE_INTACT && base_state > BASE_EXPLOSION) || settling > 1 ||
+      message_side > 2 || message_timer > 17 || freeze > 10 || fortify > 20)
+    return false;
   if (mode > RECORD_PAGE || phase > Credits || players > 2 || title_players > 2 ||
       (phase == Credits && (mode != TITLE || secret_frame > 886)) || stage >= 70 || selection > 2 ||
       dirty_count > 32 || last_drawn >= 8 || bonus > 6 || tally_row > 6 || group_index > 3 ||
       cursor_x > 12 || cursor_y > 12 || brush >= 14)
     return false;
   for (auto &t : tanks)
-    if (t.dir > 3 || t.stars > 3 || t.kind > 4 || t.hp > 4 || t.decision > 6 || t.x > 192 ||
+    if (t.dir > 3 || t.stars > 3 || t.kind > 4 || t.hp > 4 || t.shield > 10 || t.decision > 6 || t.x > 192 ||
         t.y > 192 || t.alive > 56 || (t.alive == 1 && t.kind == 4))
       return false;
   for (auto &s : shots)
@@ -154,6 +155,7 @@ void game_reset() {
     field_low[i] = field_high[i] = 255;
   bonus_player = target_x = rng = 255;
   clock_origin = 20;
+  base_state = BASE_INTACT;
   high_score = 20000;
   high_digits[2] = 2;
   high_digits[7] = 255;
@@ -181,6 +183,12 @@ void game_step(u8 one, u8 two) {
   input[0] = one;
   input[1] = two;
   video_clock = ticks - 2;
+  // D43C runs on every display field, even when the battle script is paused.
+  if (phase == Running && (mode == FIELD || mode == PAUSE)) {
+    combat_frame = video_clock - clock_origin;
+    if (!(combat_frame & 63))
+      ++clock_high;
+  }
   if (demo_wait) {
     demo_wait = 0;
     audio_tick(510);

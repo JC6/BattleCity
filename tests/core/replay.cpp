@@ -28,10 +28,10 @@ int main(int argc, char **argv) {
       }
       ++fights;
     } else if (phase == ShowPage && !elapsed && page_mode == RESULT) {
-      if (defeated != 20 || ending != STAGE_WON || ruined) return 1;
+      if (defeated != 20 || base_state != 0x80 || !(lives[0] || lives[1])) return 1;
       ++completed;
     } else if (phase == ShowPage && !elapsed && page_mode == OVER) {
-      if (ending != STAGE_LOST || (!ruined && (lives[0] || lives[1]))) return 1;
+      if (base_state == 0x80 && (lives[0] || lives[1])) return 1;
       ++losses;
     }
     // game_save ends in a little-endian checksum covering the full state,

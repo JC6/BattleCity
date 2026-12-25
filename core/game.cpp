@@ -71,8 +71,7 @@ bool playing(int cue);
 typedef struct {
   u8 x, y, dir, alive, hp, kind;
   u8 decision;
-  u8 stars, slide, stun, carrier;
-  u16 shield;
+  u8 stars, slide, stun, carrier, shield;
 } Tank;
 typedef struct {
   u8 x, y, dir, active;
@@ -88,17 +87,17 @@ u32 scores[2], high_score;
 u8 score_digits[2][7];
 u8 high_digits[8];
 u8 missing_bricks[26 * 13]; /* two 8px cells per byte, four bits per cell */
-u16 freeze;
-u16 fortify, battle_ticks;
-u16 end_delay;
-enum { STAGE_LIVE, STAGE_WON, STAGE_LOST };
-u8 ending, ruined, tally_row, counted[2], totals[2], tally_frame;
+u16 battle_ticks;
+u8 freeze, fortify;
+// $68 is $80 while intact, counts down from $27 on impact, then stays zero.
+constexpr u8 BASE_INTACT = 0x80, BASE_EXPLOSION = 0x27;
+u8 base_state, settling, tally_row, counted[2], totals[2], tally_frame;
 static void game_over_page(void);
 static void finish_loss_tally(void);
 static void draw_game_over(void);
 u8 rng, rng_index, combat_frame, clock_high;
 u8 sprite_phase;
-u8 clock_origin, demo, eliminated_timer, eliminated_side;
+u8 clock_origin, demo, message_timer, message_side, message_pos;
 u8 title_scroll;
 u8 actor_slot, contact_target, title_players, secret_keys;
 u16 secret_frame;
@@ -467,12 +466,14 @@ static void start_stage(void) {
     }
   memcpy(group_left, enemy_groups[stage < 35 && !demo ? stage : 34], sizeof(group_left));
   group_index = 0;
-  ending = ruined = eliminated_timer = 0;
+  base_state = BASE_INTACT;
+  settling = message_timer = 0;
   spawned = defeated = 0;
   memset(shot_blast, 0, sizeof(shot_blast));
   spawn_clock = 0;
   /* Ice momentum survives a lost life and resets between stages. */
   tanks[0].slide = tanks[1].slide = 0;
+  tanks[0].shield = tanks[1].shield = 0;
   bonus_x = bonus = bonus_points = 0;
   freeze = fortify = battle_ticks = 0;
   {
@@ -544,12 +545,15 @@ static void next_stage(void) {
   enter(Transition);
 }
 #define SCORE_COLUMN(p) ((p) ? 23 : 5)
+static bool can_continue() {
+  return base_state == BASE_INTACT && (lives[0] || lives[1]);
+}
 static void result(void) {
   u8 p, k, q, start = video_clock;
   /* The reference suspends the game clock while drawing the score page. */
   clock_origin += 3;
   begin_screen();
-  page_mode = ending == STAGE_WON ? RESULT : OVER;
+  page_mode = can_continue() ? RESULT : OVER;
   memcpy(screen.colors, text_palette, sizeof text_palette);
   // D0D9 selects the red headings, coloured scores and both bonus labels.
   for (int side = 0; side <= 5; side += 5) {
@@ -639,7 +643,7 @@ static void tally(void) {
     ++tally_row;
     tally_frame += 15;
   } else if (tally_row == 5) {
-    if (ending == STAGE_WON && players == 2 && totals[0] != totals[1]) {
+    if (base_state == BASE_INTACT && players == 2 && totals[0] != totals[1]) {
       p = totals[1] > totals[0];
       if (lives[p]) {
         PLAY_CUE(COOP_BONUS_SOUND);
@@ -655,7 +659,7 @@ static void tally(void) {
     }
     ++tally_row;
     tally_frame += 120;
-  } else if (ending == STAGE_WON)
+  } else if (can_continue())
     next_stage();
   else
     finish_loss_tally();
@@ -704,8 +708,8 @@ void snapshot_occupancy(void);
 u8 move_tank(u8 i, u8 direction);
 void fire(u8 i);
 u8 spawn_interval(void) {
-  return 190 - 4 * (stage < 35 ? stage + 1 : 35) -
-         (players == 2 && (!demo || selection == 1) ? 20 : 0);
+  bool faster = demo ? selection != 0 : players == 2;
+  return 190 - 4 * (stage < 35 ? stage + 1 : 35) - (faster ? 20 : 0);
 }
 #include "combat-random.inc"
 
@@ -749,7 +753,7 @@ static void award(u8 player, u8 hundreds) {
     --digit;
   }
   scores[player] += points[hundreds];
-  if (next_life[player] && scores[player] >= next_life[player]) {
+  if (base_state == BASE_INTACT && next_life[player] && scores[player] >= next_life[player]) {
     PLAY_CUE(LIFE_PULSE1);
     PLAY_CUE(LIFE_PULSE2);
     next_life[player] = 0;
@@ -835,15 +839,11 @@ void projectile(u8 index) {
       s->active = 0;
       shot_blast[index] = 9;
       if (hit == BASE) {
-        if (!ruined) {
-          ruined = 1;
-          ending = STAGE_LOST;
-          end_delay = 295;
-          for (j = 0; j < 4; ++j)
-            enqueue(0x234eu + (j & 1) + (j >> 1) * 32, 0xcc + (j & 1) * 2 + (j >> 1));
-          PLAY_CUE(BASE_BLAST);
-          PLAY_CUE(PLAYER_BLAST);
-        }
+        base_state = BASE_EXPLOSION;
+        for (j = 0; j < 4; ++j)
+          enqueue(0x234eu + (j & 1) + (j >> 1) * 32, 0xcc + (j & 1) * 2 + (j >> 1));
+        PLAY_CUE(BASE_BLAST);
+        PLAY_CUE(PLAYER_BLAST);
       }
       return;
     }
@@ -906,14 +906,18 @@ void drive_player(u8 i) {
 }
 static void collect_bonus(u8 i) {
   u8 j;
+  bonus_points = 50;
+  award(i, 5);
+  if (!demo)
+    PLAY_CUE(PICKUP_SOUND);
   if (bonus == 1) {
     if (tanks[i].stars < 3)
       ++tanks[i].stars;
   }
   if (bonus == 2)
-    tanks[i].shield = 640 - (combat_frame & 63);
+    tanks[i].shield = 10;
   if (bonus == 3)
-    freeze = 640 - (combat_frame & 63);
+    freeze = 10;
   if (bonus == 4) {
     PLAY_CUE(LIFE_PULSE1);
     PLAY_CUE(LIFE_PULSE2);
@@ -931,15 +935,11 @@ static void collect_bonus(u8 i) {
       }
     hud_dirty = 1;
   }
-  if (bonus == 6 && !ending && !ruined) {
-    fortify = 1280 - (combat_frame & 63);
+  if (bonus == 6 && base_state == BASE_INTACT) {
+    fortify = 20;
     set_walls(STEEL);
   }
   bonus = 0;
-  bonus_points = 50;
-  award(i, 5);
-  if (!demo)
-    PLAY_CUE(PICKUP_SOUND);
 }
 /* Enemy decisions consume movement updates, separate from the firing roll. */
 static void request_direction(u8 i) {
@@ -1022,16 +1022,11 @@ void render_tanks(void);
 void shoot_players(void);
 void enemy_fire_rolls(void);
 void shield_positions(void);
+void base_explosion();
 /* Message sprites leave the underlying field intact. */
 void notice(u8 first, u8 n, u8 x, u8 y);
 void move_actors(void);
-/* The original decrements these timers when its low clock wraps 64.
-   Restarting the clock starts a full interval for every remaining unit. */
 static void restart_battle_clock(void) {
-  tanks[0].shield = (tanks[0].shield + 63) & 0xffc0;
-  tanks[1].shield = (tanks[1].shield + 63) & 0xffc0;
-  fortify = (fortify + 63) & 0xffc0;
-  freeze = (freeze + 63) & 0xffc0;
   clock_origin = frame;
   combat_frame = 0;
 }
@@ -1049,14 +1044,11 @@ void advance_effect(u8 i) {
         hud_dirty = 1;
         if (lives[i])
           reset_tank(i, 0, i ? 128 : 64, 192);
-        if (!lives[i] && players == 2 && lives[i ^ 1] && !ending) {
+        if (!lives[i] && lives[i ^ 1] && base_state == BASE_INTACT) {
           restart_battle_clock();
-          eliminated_timer = 208;
-          eliminated_side = i;
-        }
-        if (!ending && !lives[0] && (players == 1 || !lives[1])) {
-          ending = STAGE_LOST;
-          end_delay = 256;
+          message_timer = 13;
+          message_side = i;
+          message_pos = i ? 168 : 8;
         }
       }
     }
@@ -1067,8 +1059,7 @@ void advance_effect(u8 i) {
       tread[i] = 0;
       seen_active |= slot_bits[i];
       if (i < 2) {
-        /* The helmet pass follows the spawn pass, including on a 64-tick boundary. */
-        t->shield = 191 - ((combat_frame - 1) & 63);
+        t->shield = 3;
         player_flags[i] = 0xa0;
       } else {
         while (group_index < 3 && !group_left[group_index])
@@ -1094,7 +1085,7 @@ static void draw_actors(u8 clock) {
     bonus_x = 0;
   if (bonus_x && (bonus_points || (bonus && (clock & 8))))
     draw_bonus();
-  bool last = demo || (ending && end_delay <= 256);
+  bool last = demo || settling;
   if (!last)
     draw_shots();
   render_tanks();
@@ -1103,11 +1094,49 @@ static void draw_actors(u8 clock) {
     remember_end_shots();
   }
 }
+// C972 uses the same timer for one eliminated player and the final message.
+static void game_over_notice() {
+  if (!message_timer || demo)
+    return;
+  if (!(combat_frame & 15) && !--message_timer)
+    return;
+  if (message_timer >= 10)
+    message_pos += message_side ? -1 : 1;
+  if (message_side == 2)
+    notice(0x79, 4, 88, message_pos);
+  else
+    notice(0x79, 4, message_pos, 192);
+}
+
+// C728 starts the wait only once. Shots, pickups and deaths still run in C238.
+static void check_stage_end() {
+  if (settling) {
+    if (clock_high == 2)
+      result();
+    return;
+  }
+  bool cleared = defeated == 20;
+  if (base_state && !cleared && (lives[0] || lives[1]))
+    return;
+  if (demo) {
+    title();
+    return;
+  }
+  if (!base_state || !cleared) {
+    message_side = 2;
+    message_pos = 216;
+    message_timer = 17;
+  }
+  settling = 1;
+  STOP_CUE(PLAYER_MOTOR);
+  STOP_CUE(ENEMY_MOTOR);
+  motor = 0;
+  clock_high = message_timer ? 254 : 0;
+  restart_battle_clock();
+}
+
 static void play(void) {
   u8 i;
-  if ((u8)(frame - clock_origin) % 64 < (combat_frame & 63))
-    ++clock_high;
-  combat_frame = frame - clock_origin;
   if (demo) {
     if (press[0] & (START | SELECT)) {
       title();
@@ -1140,16 +1169,12 @@ static void play(void) {
         pads[i] = press[i] = 0;
     }
   }
-  if (ending && end_delay)
-    --end_delay;
-  if (ruined && end_delay < 256) {
+  if (settling && base_state != BASE_INTACT) {
     pads[0] = pads[1] = press[0] = press[1] = 0;
   }
   ++battle_ticks;
-  if (freeze)
+  if (freeze && !(combat_frame & 63))
     --freeze;
-  if (fortify && !ruined && --fortify <= 192 && (!fortify || !(combat_frame & 15)))
-    set_walls((fortify && (combat_frame & 16)) ? STEEL : BRICK);
   respawn_slot = 0;
   snapshot_occupancy();
   if ((combat_frame & 3) != 2) {
@@ -1188,18 +1213,31 @@ static void play(void) {
   move_actors();
   field_ptr = shots[0].active ? 0xe051 : shot_blast[0] ? 0xe076 : 0xdbf0;
   advance_shots();
+  hide_sprites();
+  if (fortify && !(combat_frame & 15)) {
+    if (!(combat_frame & 63))
+      --fortify;
+    if (fortify < 4)
+      set_walls(combat_frame & 16 ? STEEL : BRICK);
+  }
+  if (base_state && base_state != BASE_INTACT) {
+    --base_state;
+    base_explosion();
+  }
+  shield_positions();
   shoot_players();
   random_phase = FIRING;
-  hide_sprites();
-  shield_positions();
   if (!freeze)
     enemy_fire_rolls();
   spawn_enemy();
   resolve_shots();
-  if (bonus && (bonus_player = bonus_picker()) < 2) {
-    /* A pickup returns from the combat pass before the motor sound handler. */
+  // E9D8 returns directly to the outer loop. C238 also runs the palette
+  // handler outside the battle script during the wait before scoring.
+  bool picked = bonus && (bonus_player = bonus_picker()) < 2;
+  if (picked) {
     collect_bonus(bonus_player);
   } else {
+    game_over_notice();
     i = ((pads[0] & 15) && tanks[0].alive) || (players == 2 && (pads[1] & 15) && tanks[1].alive);
     if (motor != i) {
       if (i)
@@ -1208,49 +1246,19 @@ static void play(void) {
         STOP_CUE(PLAYER_MOTOR);
       motor = i;
     }
+    if (hud_dirty) {
+      hud_number(18, lives[0] ? lives[0] - 1 : 0);
+      if (players == 2)
+        hud_number(21, lives[1] ? lives[1] - 1 : 0);
+      hud_dirty = 0;
+    }
   }
-  if (mode != FIELD)
-    return;
-  if (!ending && defeated == 20) {
-    ending = STAGE_WON;
-    end_delay = 128;
-  }
-  if (hud_dirty) {
-    hud_number(18, lives[0] ? lives[0] - 1 : 0);
-    if (players == 2)
-      hud_number(21, lives[1] ? lives[1] - 1 : 0);
-    hud_dirty = 0;
-  }
-  if (eliminated_timer && !ending) {
-    u8 distance = 208 - eliminated_timer;
-    if (distance > 48)
-      distance = 48;
-    i = eliminated_side ? 168 - distance : 8 + distance;
-    notice(0x79, 4, i, 192);
-    --eliminated_timer;
-  }
-  if (ending == STAGE_LOST && end_delay <= 256) {
-    u8 y = end_delay > 129 ? end_delay - 40 : 89;
-    notice(0x79, 4, 88, y);
-  }
-  if (!(combat_frame & 31)) {
+  if ((!picked || settling) && !(combat_frame & 31)) {
     enqueue(0x3f05, (combat_frame & 32) ? 60 : 18);
     enqueue(0x3f06, (combat_frame & 32) ? 18 : 60);
   }
   draw_actors(combat_frame);
-  if ((ending == STAGE_WON && end_delay == 128) || (ending == STAGE_LOST && end_delay == 256)) {
-    STOP_CUE(PLAYER_MOTOR);
-    STOP_CUE(ENEMY_MOTOR);
-    motor = 0;
-    clock_high = ending == STAGE_WON ? 0 : 254;
-    restart_battle_clock();
-  }
-  if (demo && ending) {
-    title();
-    return;
-  }
-  if (ending && !end_delay)
-    result();
+  check_stage_end();
 }
 static void edit(void) {
   u8 p = press[0], held_dir = pads[0] & 15, step = p & 15;
@@ -1315,7 +1323,8 @@ static void start_selection() {
     field_screen();
   } else {
     players = selection + 1;
-    lives[0] = lives[1] = 3;
+    lives[0] = 3;
+    lives[1] = players == 2 ? 3 : 0;
     scores[0] = scores[1] = 0;
     memset(score_digits, 0, sizeof(score_digits));
     next_life[0] = next_life[1] = 20000ul;
@@ -1421,8 +1430,7 @@ static void update() {
     break;
   case FIELD:
     play();
-    // Start takes effect after this update. A terminal hit takes precedence.
-    if (demo || ending || phase != Running || mode != FIELD || !(press[0] & START))
+    if (demo || settling || phase != Running || mode != FIELD || !(press[0] & START))
       break;
     mode = PAUSE;
     PLAY_CUE(MUSIC_PAUSE);
@@ -1433,7 +1441,7 @@ static void update() {
     break;
   case PAUSE:
     hide_sprites();
-    draw_actors(frame - clock_origin);
+    draw_actors(combat_frame);
     if (press[0] & START) {
       mode = FIELD;
       audio_paused = 0;
